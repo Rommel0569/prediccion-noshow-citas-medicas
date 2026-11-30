@@ -1,25 +1,13 @@
-"""Arranque en la nube (Render): la web y el servicio del bot corren como procesos separados dentro del mismo servicio.
+"""Arranque en la nube (Render): la web, el bot y el planificador comparten un solo proceso.
 
-La web escucha en el puerto que indica la plataforma (PORT). El bot se reinicia solo si se cae. Los datos están en Postgres
-(DATABASE_URL), por lo que sobreviven a los reinicios del servidor.
+Un solo proceso carga el modelo una vez (el plan gratuito tiene 512 MB). La web escucha en el puerto que indica la
+plataforma (PORT) y los datos están en Postgres (DATABASE_URL), por lo que sobreviven a los reinicios del servidor.
 """
 import os
-import subprocess
-import sys
-import time
 
-from noshow.contacto.canales import cargar_canales
+import uvicorn
 
-puerto = os.getenv("PORT", "8501")
-web = subprocess.Popen([sys.executable, "-m", "streamlit", "run", "app.py", "--server.port", puerto,
-                        "--server.address", "0.0.0.0", "--server.headless", "true"])
-bot = None
-try:
-    while web.poll() is None:
-        if cargar_canales()["telegram"] and (bot is None or bot.poll() is not None):
-            bot = subprocess.Popen([sys.executable, "bot.py"])
-        time.sleep(30)
-finally:
-    for p in (bot, web):
-        if p is not None and p.poll() is None:
-            p.terminate()
+os.environ.setdefault("NOSHOW_BOT", "1")
+os.environ.setdefault("NOSHOW_SIN_SHAP", "1")
+uvicorn.run("api.main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8501")), proxy_headers=True,
+            forwarded_allow_ips="*", access_log=False)

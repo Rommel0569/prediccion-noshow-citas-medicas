@@ -84,7 +84,7 @@ def recomendar(df, prob, nivel, cfg, info=None, capacidad=None):
     out["beneficio_llamada"] = np.round(beneficio, 4)
     costos, efecto = cfg["costos"], cfg["efecto_canal"]
     filas = []
-    for (_, r), ll in zip(out.iterrows(), llamar):
+    for r, ll in zip(out.to_dict("records"), llamar):      # iterrows es unas diez veces más lento
         cron = bool(r.get("hipertension", 0) or r.get("diabetes", 0) or r.get("faltas_previas", 0) > 0)
         dias = r.get("dias_anticipacion")
         canal, accion, momento, n_msg, n_llam, n_vis = _regla(r["nivel"], r["canal_disponible"], cron, dias, ll)

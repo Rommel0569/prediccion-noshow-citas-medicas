@@ -11,6 +11,7 @@ import re
 import secrets
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -41,14 +42,25 @@ CREATE TABLE IF NOT EXISTS reasignaciones(
   id INTEGER PRIMARY KEY AUTOINCREMENT, id_cita TEXT, fecha_cita TEXT, servicio TEXT, motivo TEXT, id_espera TEXT,
   creado TEXT, estado TEXT);
 CREATE TABLE IF NOT EXISTS sistema(clave TEXT PRIMARY KEY, valor TEXT);
+CREATE INDEX IF NOT EXISTS idx_contactos_cita ON contactos(id_cita);
+CREATE INDEX IF NOT EXISTS idx_citas_paciente ON citas(id_paciente);
 """
 
 # clave primaria de las tablas donde se usa "insertar o reemplazar" (en Postgres: INSERT ... ON CONFLICT DO UPDATE)
 CLAVES = {"destinatarios": ("id_paciente", "canal"), "pacientes": ("id_paciente",), "conversaciones": ("id_paciente",),
           "sistema": ("clave",)}
 CON_ID_AUTOMATICO = ("contactos", "reasignaciones")
-_LOCAL = threading.local()
 _ESQUEMA_LISTO = set()
+_LIBRES = []                    # conexiones Postgres inactivas, compartidas entre hilos
+_CANDADO = threading.Lock()
+MAX_LIBRES = 4
+LATIDO_BOT = "bot_latido"       # se escribe cada pocos segundos: no cuenta como cambio de datos
+_VERSION = 0
+
+
+def version():
+    """Aumenta con cada escritura: permite a la web reutilizar resultados mientras los datos no cambien."""
+    return _VERSION
 
 
 def usa_postgres():
@@ -67,32 +79,58 @@ def ahora():
 def _sqlite():
     ruta = ruta_db()
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(ruta)
+    nueva = str(ruta) not in _ESQUEMA_LISTO or not ruta.exists()
+    con = sqlite3.connect(ruta, timeout=15)
     con.row_factory = sqlite3.Row
-    con.executescript(ESQUEMA)
-    columnas = {f["name"] for f in con.execute("PRAGMA table_info(destinatarios)").fetchall()}
-    if "verificado" not in columnas:        # migración de bases creadas antes de la verificación de teléfono
-        con.execute("ALTER TABLE destinatarios ADD COLUMN verificado INTEGER NOT NULL DEFAULT 1")
-        con.commit()
+    if nueva:                               # el esquema se revisa una vez por proceso, no en cada consulta
+        con.executescript(ESQUEMA)
+        columnas = {f["name"] for f in con.execute("PRAGMA table_info(destinatarios)").fetchall()}
+        if "verificado" not in columnas:    # migración de bases creadas antes de la verificación de teléfono
+            con.execute("ALTER TABLE destinatarios ADD COLUMN verificado INTEGER NOT NULL DEFAULT 1")
+            con.commit()
+        _ESQUEMA_LISTO.add(str(ruta))
     return con
 
 
-def _postgres():
-    """Conexión Postgres reutilizada por hilo (abrir una por consulta sería lento en la nube)."""
+def _conectar_postgres():
     import psycopg
     from psycopg.rows import dict_row
     url = os.environ["DATABASE_URL"]
-    con = getattr(_LOCAL, "con", None)
-    if con is None or con.closed:
-        con = psycopg.connect(url, autocommit=True, row_factory=dict_row, connect_timeout=15,
-                              prepare_threshold=None)     # compatible con el pooler de Neon (pgbouncer)
-        _LOCAL.con = con
-        if url not in _ESQUEMA_LISTO:
-            for sentencia in ESQUEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY").split(";"):
-                if sentencia.strip():
-                    con.execute(sentencia)
-            _ESQUEMA_LISTO.add(url)
+    con = psycopg.connect(url, autocommit=True, row_factory=dict_row, connect_timeout=15,
+                          prepare_threshold=None)     # compatible con el pooler de Neon (pgbouncer)
+    if url not in _ESQUEMA_LISTO:
+        for sentencia in ESQUEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY").split(";"):
+            if sentencia.strip():
+                con.execute(sentencia)
+        _ESQUEMA_LISTO.add(url)
     return con
+
+
+@contextmanager
+def _postgres():
+    """Presta una conexión ya abierta (abrir una por consulta o por hilo es lento en la nube)."""
+    with _CANDADO:
+        con = _LIBRES.pop() if _LIBRES else None
+    if con is None or con.closed:
+        con = _conectar_postgres()
+    sana = False
+    try:
+        yield con
+        sana = True
+    finally:
+        with _CANDADO:
+            if sana and not con.closed and len(_LIBRES) < MAX_LIBRES:
+                _LIBRES.append(con)
+                con = None
+        if con is not None:
+            con.close()
+
+
+def _descartar_conexiones():
+    with _CANDADO:
+        viejas, _LIBRES[:] = list(_LIBRES), []
+    for con in viejas:
+        con.close()
 
 
 def _a_postgres(sql):
@@ -109,36 +147,41 @@ def _a_postgres(sql):
     return sql.replace("?", "%s")
 
 
+def _en_postgres(operacion):
+    import psycopg
+    for intento in (1, 2):              # una conexión inactiva puede haberse cerrado: se reabre y se reintenta
+        try:
+            with _postgres() as con:
+                return operacion(con)
+        except (psycopg.OperationalError, psycopg.InterfaceError):
+            _descartar_conexiones()
+            if intento == 2:
+                raise
+
+
 def _ejecutar(sql, args=()):
+    global _VERSION
     if usa_postgres():
-        import psycopg
-        for intento in (1, 2):              # una conexión inactiva puede haberse cerrado: se reabre y se reintenta
-            try:
-                cur = _postgres().execute(_a_postgres(sql), args)
-                fila = cur.fetchone() if cur.description else None
-                return fila["id"] if fila else None
-            except (psycopg.OperationalError, psycopg.InterfaceError):
-                _LOCAL.con = None
-                if intento == 2:
-                    raise
-    con = _sqlite()
-    try:
-        with con:
-            return con.execute(sql, args).lastrowid
-    finally:
-        con.close()
+        def operacion(con):
+            cur = con.execute(_a_postgres(sql), args)
+            fila = cur.fetchone() if cur.description else None
+            return fila["id"] if fila else None
+        resultado = _en_postgres(operacion)
+    else:
+        con = _sqlite()
+        try:
+            with con:
+                resultado = con.execute(sql, args).lastrowid
+        finally:
+            con.close()
+    if not (args and args[0] == LATIDO_BOT):
+        _VERSION += 1
+    return resultado
 
 
 def _consultar(sql, args=()):
     if usa_postgres():
-        import psycopg
-        for intento in (1, 2):
-            try:
-                return list(_postgres().execute(_a_postgres(sql), args).fetchall())
-            except (psycopg.OperationalError, psycopg.InterfaceError):
-                _LOCAL.con = None
-                if intento == 2:
-                    raise
+        return _en_postgres(lambda con: list(con.execute(_a_postgres(sql), args).fetchall()))
     con = _sqlite()
     try:
         return [dict(r) for r in con.execute(sql, args).fetchall()]
@@ -349,7 +392,7 @@ ESTADOS_VIGENTES = ("agendada", "confirmada", "reprogramacion_solicitada")
 
 
 def agendar_cita(id_paciente, fecha_cita, servicio="", turno="", fecha_registro=None, id_cita=None):
-    id_cita = id_cita or f"C{datetime.now():%y%m%d%H%M%S}{secrets.randbelow(900) + 100}"
+    id_cita = id_cita or f"C{datetime.now():%y%m%d%H%M%S}{secrets.token_hex(3).upper()}"
     _ejecutar("INSERT INTO citas(id_cita,id_paciente,fecha_registro,fecha_cita,servicio,turno,estado,creado) "
               "VALUES(?,?,?,?,?,?, 'agendada', ?)",
               (id_cita, str(id_paciente), str(fecha_registro or datetime.now().date()), str(fecha_cita)[:10],
@@ -360,6 +403,11 @@ def agendar_cita(id_paciente, fecha_cita, servicio="", turno="", fecha_registro=
 def obtener_cita(id_cita):
     r = _consultar("SELECT * FROM citas WHERE id_cita=?", (str(id_cita),))
     return r[0] if r else None
+
+
+def citas_por_id():
+    """Todas las citas indexadas por su número (una sola consulta, en lugar de una por cita)."""
+    return {r["id_cita"]: r for r in _consultar("SELECT * FROM citas")}
 
 
 def citas_de_paciente(id_paciente, desde=None, solo_vigentes=True):
@@ -404,6 +452,7 @@ def derivar_a_personal(id_paciente, motivo, id_cita=""):
     return _ejecutar(
         "INSERT INTO contactos(id_cita,id_paciente,canal,tipo,fecha_cita,creado,estado,referencia) VALUES(?,?,?,?,?,?,?,?)",
         (str(id_cita), str(id_paciente), "personal", "consulta", "", ahora(), "pendiente_manual", motivo[:200]))
+
 
 
 

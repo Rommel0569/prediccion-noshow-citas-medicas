@@ -27,8 +27,10 @@ Entrena y guarda `modelos/sistema.joblib` y `modelos/sistema.json` (las métrica
 `datos/agenda_demo.csv`. Ya viene entrenado, así que solo hace falta repetirlo si se cambian los datos.
 
 ```bash
-streamlit run app.py
+python iniciar.py
 ```
+
+Abre la web en http://localhost:8501 y, si hay token de Telegram, enciende el bot y el planificador (`--sin-bot` abre solo la web).
 
 ```bash
 python experimentos.py
@@ -79,9 +81,9 @@ noshow/                    paquete del sistema
   cupos.py                 confirmación, liberación y reasignación a la lista de espera
   impacto.py               indicadores de costo-efectividad, efecto del SMS y escenarios
 entrenar.py / recalibrar.py / experimentos.py / evaluar.py / probar_casos.py  comandos de consola
-app.py                     aplicación web (Streamlit): navegación y tema
-interfaz/                  estilos y componentes compartidos
-paginas/                   una página por módulo (panel, programar, contactos, cupos, ...)
+api/                       API web (FastAPI): acceso, caché y servicios en segundo plano
+web/src/                   interfaz en React (una página por módulo en web/src/pages)
+web/dist/                  interfaz compilada que sirve la API (se regenera con: cd web && npm install && npm run build)
 modelos/                   modelo entrenado y reporte de métricas
 ```
 
@@ -178,10 +180,10 @@ componentes independientes que comparten solo la base de datos (`datos/operacion
 
 | Componente | Comando | Qué hace |
 |---|---|---|
-| **Web** (gestión) | `streamlit run app.py` | Admisión de pacientes, citas, agenda, registro de contactos, indicadores |
+| **Web** (gestión) | `python iniciar.py --sin-bot` | Admisión de pacientes, citas, agenda, registro de contactos, indicadores |
 | **Servicio del bot** (aparte de la web) | `python bot.py` | Atiende Telegram de forma continua y, cada 5 minutos, planifica solo los contactos |
 
-`python iniciar.py` enciende ambos con un solo comando.
+`python iniciar.py` enciende ambos en un solo proceso.
 
 ### Flujo
 1. **Admisión de pacientes**: se registran sus datos (edad, distrito, seguro, hipertensión, diabetes, teléfono) con su consentimiento y se

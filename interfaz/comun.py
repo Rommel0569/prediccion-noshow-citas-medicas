@@ -50,9 +50,10 @@ h3{font-size:1.08rem !important;font-weight:650 !important;margin-top:1.6rem !im
 .badge{display:inline-block;padding:3px 12px;border-radius:4px;font-weight:700;font-size:.78rem;letter-spacing:.04em;}
 .barra{background:#EEF1F5;border-radius:3px;height:8px;margin-top:12px;overflow:hidden;}
 .barra>div{height:100%;}
-.fila{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #EEF1F5;font-size:.92rem;}
+.fila{display:flex;justify-content:space-between;gap:18px;padding:7px 0;border-bottom:1px solid #EEF1F5;font-size:.92rem;}
 .fila:last-child{border-bottom:none;}
-.fila span:first-child{color:#667085;}
+.fila span:first-child{color:#667085;white-space:nowrap;}
+.fila span:last-child{text-align:right;}
 .accion{font-size:1.05rem;font-weight:600;margin:2px 0 10px 0;line-height:1.35;}
 .factor{margin:10px 0 2px 0;font-size:.92rem;}
 .factor .pista{background:#EEF1F5;border-radius:3px;height:6px;margin-top:5px;}
@@ -299,6 +300,7 @@ CONFIG_TABLA = {
     "Riesgo": st.column_config.ProgressColumn("Riesgo", min_value=0, max_value=1, format="percent"),
     "Costo (S/)": st.column_config.NumberColumn("Costo (S/)", format="%.2f"),
 }
+
 
 
 

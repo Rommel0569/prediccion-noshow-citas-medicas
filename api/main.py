@@ -1,0 +1,151 @@
+"""Aplicación web: API (FastAPI) y entrega de la interfaz React ya compilada (web/dist).
+
+Ejecutar:  python iniciar.py     (local)   ·   python iniciar_nube.py   (despliegue)
+"""
+import hashlib
+import hmac
+import logging
+import os
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+from noshow.config import RAIZ
+from noshow.contacto.canales import ErrorCanal
+
+from . import gestion, nucleo, operacion
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+DIST = RAIZ / "web" / "dist"
+COOKIE, DURACION = "sesion", 12 * 3600
+
+
+# ------------------------------------------------------------------ acceso
+def _clave():
+    return os.getenv("APP_PASSWORD") or ""
+
+
+def _firma(vence):
+    llave = hashlib.sha256(b"sesion:" + _clave().encode()).digest()     # cambiar la contraseña cierra las sesiones
+    return hmac.new(llave, str(vence).encode(), hashlib.sha256).hexdigest()
+
+
+def autenticado(request: Request):
+    if not _clave():
+        return True
+    vence, _, firma = request.cookies.get(COOKIE, "").partition(".")
+    return vence.isdigit() and int(vence) > time.time() and hmac.compare_digest(firma, _firma(vence))
+
+
+def requiere_sesion(request: Request):
+    if not autenticado(request):
+        raise HTTPException(401, "Inicie sesión para continuar.")
+
+
+_fallos = defaultdict(deque)
+_todos = deque()
+
+
+class Acceso(BaseModel):
+    clave: str = Field(max_length=200)
+
+
+publico = APIRouter(prefix="/api")
+
+
+@publico.get("/salud")
+def salud():
+    return {"ok": True}
+
+
+@publico.get("/sesion")
+def ver_sesion(request: Request):
+    return {"requiere": bool(_clave()), "autenticado": autenticado(request)}
+
+
+@publico.post("/sesion")
+def iniciar_sesion(datos: Acceso, request: Request, response: Response):
+    ip = request.client.host if request.client else "?"
+    cola = _fallos[ip]
+    while cola and cola[0] < time.time() - 300:
+        cola.popleft()
+    while _todos and _todos[0] < time.time() - 300:
+        _todos.popleft()
+    if len(cola) >= 10 or len(_todos) >= 200:       # el segundo tope vale aunque se falsifique la dirección
+        raise HTTPException(429, "Demasiados intentos. Espere unos minutos.")
+    if not hmac.compare_digest(datos.clave.encode(), _clave().encode()):
+        cola.append(time.time())
+        _todos.append(time.time())
+        time.sleep(0.5)
+        raise HTTPException(401, "Contraseña incorrecta.")
+    vence = int(time.time()) + DURACION
+    response.set_cookie(COOKIE, f"{vence}.{_firma(vence)}", max_age=DURACION, httponly=True, samesite="lax",
+                        secure=request.url.scheme == "https")
+    return {"autenticado": True}
+
+
+@publico.delete("/sesion")
+def cerrar_sesion(response: Response):
+    response.delete_cookie(COOKIE)
+    return {"autenticado": False}
+
+
+# ------------------------------------------------------------------ aplicación
+@asynccontextmanager
+async def ciclo_de_vida(_):
+    from noshow.contacto.equipo import cargar_equipo
+    try:
+        cargar_equipo()             # teléfonos del equipo desde config/equipo.local.csv, si el archivo existe
+    except Exception as e:
+        logging.getLogger("noshow").warning("Equipo: %s", type(e).__name__)
+    nucleo.iniciar_servicios()
+    yield
+
+
+app = FastAPI(title="Gestión de Inasistencias", lifespan=ciclo_de_vida, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+
+@app.middleware("http")
+async def cabeceras(request: Request, seguir):
+    r = await seguir(request)
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["X-Frame-Options"] = "DENY"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/"):
+        r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.exception_handler(ErrorCanal)
+async def error_de_canal(_, e):
+    return JSONResponse({"detail": str(e)}, status_code=502)     # el texto ya viene sin credenciales
+
+
+app.include_router(publico)
+for modulo in (operacion, gestion):
+    app.include_router(modulo.rutas, prefix="/api", dependencies=[Depends(requiere_sesion)])
+
+
+@app.get("/_stcore/health")          # ruta de comprobación que ya tenía configurada el despliegue anterior
+def salud_anterior():
+    return PlainTextResponse("ok")
+
+
+@app.api_route("/{ruta:path}", methods=["GET", "HEAD"])
+def interfaz(ruta: str):
+    """Archivos de la interfaz; cualquier otra ruta devuelve index.html (la navegación la resuelve React)."""
+    if ruta.startswith("api/"):
+        raise HTTPException(404, "Ruta no encontrada.")
+    archivo = (DIST / ruta).resolve()
+    if ruta and archivo.is_relative_to(DIST.resolve()) and archivo.is_file():
+        largo = "public, max-age=31536000, immutable" if ruta.startswith("assets/") else "no-cache"
+        return FileResponse(archivo, headers={"Cache-Control": largo})
+    if not (DIST / "index.html").is_file():
+        return PlainTextResponse("Falta compilar la interfaz: cd web && npm install && npm run build", status_code=503)
+    return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
