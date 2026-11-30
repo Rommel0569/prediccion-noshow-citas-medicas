@@ -6,7 +6,7 @@ acceso_libre: true
 
 # Base de datos en Render. true: base propia del servidor, gratis y sin cuotas, para demostraciones (se borra al reiniciar o
 # volver a publicar). false: usa la base Postgres de DATABASE_URL, que conserva los datos.
-base_temporal: true
+base_temporal: false
 
 nombre: "Consulta externa"
 horario: "Lunes a viernes de 7:30 a 18:00"
