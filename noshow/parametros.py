@@ -1,6 +1,6 @@
 """Parámetros de operación compartidos entre la aplicación web y el servicio del bot (se guardan en la base de datos).
 
-No depende de Streamlit: el servicio del bot corre por separado de la web y solo comparte la base de datos.
+Los usan la web y el planificador; al estar en la base, sobreviven a los reinicios del servidor.
 """
 import copy
 import json

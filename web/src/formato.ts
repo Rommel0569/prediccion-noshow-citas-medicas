@@ -1,37 +1,43 @@
 export type Nivel = 'alto' | 'medio' | 'bajo'
 
 export const NIVELES: Record<Nivel, string> = { alto: 'Alto', medio: 'Medio', bajo: 'Bajo' }
-export const ACCIONES: Record<string, string> = {
-  llamada: 'Llamada telefónica', whatsapp: 'WhatsApp', sms: 'SMS', visita: 'Visita domiciliaria', ninguno: 'Sin contacto',
-}
-export const CANAL_DISPONIBLE: Record<string, string> = { whatsapp: 'WhatsApp', sms_voz: 'SMS / llamadas', ninguno: 'Sin celular' }
 export const ESTADOS_CITA: Record<string, string> = {
-  agendada: 'Agendada', confirmada: 'Confirmada', cancelada: 'Cancelada', reprogramacion_solicitada: 'Reprogramación solicitada',
-  atendida: 'Atendida', no_asistio: 'No asistió',
+  agendada: 'Sin confirmar', confirmada: 'Confirmada', cancelada: 'Cancelada', reprogramacion_solicitada: 'Pide reprogramar',
+  atendida: 'Asistió', no_asistio: 'No asistió',
 }
 export const RESPUESTAS: Record<string, string> = {
-  confirmo: 'Confirmó', cancelo: 'Canceló', reprogramo: 'Reprogramó', sin_respuesta: 'Sin respuesta',
+  confirmo: 'Confirmó', cancelo: 'Canceló', reprogramo: 'Pide reprogramar', sin_respuesta: 'No contestó', atendido: 'Contestó',
 }
 export const TIPOS: Record<string, string> = {
-  confirmacion: 'Confirmación', recordatorio: 'Recordatorio', llamada: 'Llamada', visita: 'Visita', consulta: 'Consulta del paciente',
+  confirmacion: 'Pedir confirmación', recordatorio: 'Recordar la cita', llamada: 'Llamar', visita: 'Visita domiciliaria',
+  consulta: 'Pide hablar con una persona',
 }
 export const CANALES: Record<string, string> = {
-  telegram: 'Telegram', sms: 'SMS', llamada: 'Llamada', visita: 'Visita', personal: 'Personal', telefono: 'Teléfono',
+  telegram: 'Telegram', sms: 'SMS', llamada: 'Llamada', visita: 'Visita', personal: 'Personal',
 }
 export const ESTADOS_CONTACTO: Record<string, string> = {
-  enviado: 'Enviado', realizado: 'Realizado', pendiente_manual: 'Pendiente', error: 'Error',
+  enviado: 'Enviado', realizado: 'Atendido', pendiente_manual: 'Pendiente', error: 'Falló',
+}
+export const ESTADOS_ESPERA: Record<string, string> = { esperando: 'Esperando', ofrecido: 'Se le ofreció un cupo' }
+export const ESTADOS_OFERTA: Record<string, string> = {
+  ofrecida: 'Esperando respuesta', aceptada: 'Aceptada', rechazada: 'Rechazada', asignada_manual: 'Avisar al paciente',
 }
 
-/** Formato numérico en español: 12 345,6 */
-export function num(x: number | null | undefined, dec = 0) {
-  if (x === null || x === undefined || Number.isNaN(x)) return '—'
-  const [e, d] = Math.abs(x).toFixed(dec).split('.')
-  const signo = x < 0 && Number(x.toFixed(dec)) !== 0 ? '−' : ''
-  return signo + e.replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (d ? ',' + d : '')
+/** Formato numérico en español: 12 345 */
+export const num = (x: number | null | undefined) =>
+  x === null || x === undefined ? '—' : String(Math.round(x)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+export const pct = (x: number | null | undefined) => (x === null || x === undefined ? '—' : `${Math.round(x * 100)} %`)
+export const fechaHora = (s?: string | null) => (s ? `${fecha(s)} ${s.slice(11, 16)}` : '—')
+
+const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb']
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic']
+/** "2026-12-05" -> "sáb 5 dic" (con el año solo si no es el actual). */
+export function fecha(s?: string | null) {
+  if (!s) return '—'
+  const [a, m, d] = s.slice(0, 10).split('-').map(Number)
+  const f = new Date(a, m - 1, d)
+  return `${DIAS[f.getDay()]} ${d} ${MESES[m - 1]}${a === new Date().getFullYear() ? '' : ` ${a}`}`
 }
-export const pct = (x: number | null | undefined, dec = 1) => (x === null || x === undefined ? '—' : num(x * 100, dec) + ' %')
-export const soles = (x: number | null | undefined, dec = 2) => (x === null || x === undefined ? '—' : 'S/ ' + num(x, dec))
-export const fechaHora = (s?: string | null) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 
 /** Fecha local en formato AAAA-MM-DD, desplazada `dias`. */
 export function fechaISO(dias = 0) {

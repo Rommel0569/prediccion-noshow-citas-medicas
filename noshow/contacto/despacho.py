@@ -76,7 +76,7 @@ def plan(agenda, canales, referencia, ignorar_ventana=False, llamada_automatica=
     return pd.DataFrame(filas, columns=COLUMNAS)
 
 
-def plan_escalamiento(canales, ahora, horas=24):
+def plan_escalamiento(canales, ahora, horas=24, manual=False):
     """Pacientes que recibieron la confirmación, no respondieron y a quienes les falta poco: pasa a llamada."""
     cont = almacen.listar_contactos()
     if cont.empty:
@@ -92,7 +92,7 @@ def plan_escalamiento(canales, ahora, horas=24):
         faltan = (pd.Timestamp(r["fecha_cita"]) + pd.Timedelta(hours=8) - pd.Timestamp(ahora)).total_seconds() / 3600
         if 0 <= faltan <= horas:
             filas.append({"id_cita": r["id_cita"], "id_paciente": r["id_paciente"], "tipo": "llamada",
-                          "destino": _destino("llamada", r["id_paciente"], dest, canales, True), "estado": "Listo",
+                          "destino": _destino("llamada", r["id_paciente"], dest, canales, True, manual), "estado": "Listo",
                           "fecha_cita": pd.Timestamp(r["fecha_cita"]), "servicio": (cita or {}).get("servicio") or "",
                           "dias": 0, "nivel": "alto"})
     return pd.DataFrame(filas, columns=COLUMNAS)
@@ -113,16 +113,10 @@ def _texto_sms(tipo, f, servicio, establecimiento, enlace):
     return base + (f" Responda por Telegram: {enlace}" if enlace else " Si no puede asistir, comuníquese con admisión.")
 
 
-def guiones(plan_df, establecimiento):
-    """Texto y teléfono de cada contacto manual listo, para que el personal llame o escriba por su cuenta."""
-    dest = almacen.destinatarios_activos()
-    filas = []
-    for r in plan_df[(plan_df["estado"] == "Listo") & (plan_df["destino"] == "Personal (manual)")].to_dict("records"):
-        f, s = r["fecha_cita"], r["servicio"]
-        fn = mensajes.llamada if r["tipo"] == "llamada" else mensajes.confirmacion if r["tipo"] == "confirmacion" else mensajes.recordatorio
-        filas.append({"N.° de cita": r["id_cita"], "N.° de historia": r["id_paciente"], "Tipo": ETIQUETA_TIPO[r["tipo"]],
-                      "Teléfono": dest.get((r["id_paciente"], "telefono"), ""), "Mensaje": fn(f, s, establecimiento)})
-    return pd.DataFrame(filas, columns=["N.° de cita", "N.° de historia", "Tipo", "Teléfono", "Mensaje"])
+def guion(tipo, fecha_cita, servicio, establecimiento):
+    """Texto que el personal puede leer o enviar cuando hace el contacto a mano."""
+    fn = {"llamada": mensajes.llamada, "confirmacion": mensajes.confirmacion}.get(tipo, mensajes.recordatorio)
+    return fn(fecha_cita, servicio, establecimiento)
 
 
 def ejecutar(plan_df, canales, establecimiento, limite=None):

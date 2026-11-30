@@ -1,4 +1,8 @@
 ﻿"""Plantillas de mensajes. No incluyen nombres ni datos clínicos: solo fecha, servicio y el establecimiento."""
+from datetime import date
+
+DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
 
 def _detalle(fecha, servicio):
@@ -16,9 +20,23 @@ def confirmacion(fecha, servicio, establecimiento):
             "Por favor confirme su asistencia. Si no puede asistir, cancele o reprograme para liberar el cupo.")
 
 
+def _hablado(fecha, servicio):
+    """La fecha como se dice en voz alta: "el jueves 5 de noviembre en Cardiología"."""
+    try:
+        f = date.fromisoformat(str(fecha)[:10])
+    except ValueError:
+        return _detalle(fecha, servicio)
+    return f"el {DIAS[f.weekday()]} {f.day} de {MESES[f.month - 1]}" + (f" en {servicio}" if servicio else "")
+
+
 def llamada(fecha, servicio, establecimiento):
-    return (f"Hola, le llamamos de {establecimiento}. Le recordamos su cita médica {_detalle(fecha, servicio)}. "
+    return (f"Hola, le llamamos de {establecimiento}. Le recordamos su cita médica {_hablado(fecha, servicio)}. "
             "Por favor comuníquese con el establecimiento si no podrá asistir. Gracias.")
+
+
+def llamada_general(establecimiento):
+    return (f"Hola, le llamamos de {establecimiento}. Por favor comuníquese con admisión para coordinar su atención. "
+            "Gracias.")
 
 
 def oferta_cupo(fecha, servicio, establecimiento):

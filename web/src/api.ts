@@ -30,13 +30,6 @@ export async function api<T = any>(ruta: string, opciones: { metodo?: string; cu
   return datos as T
 }
 
-export function consulta(parametros: Record<string, string | number | boolean | undefined>) {
-  const p = new URLSearchParams()
-  for (const [k, v] of Object.entries(parametros)) if (v !== undefined && v !== '') p.set(k, String(v))
-  const t = p.toString()
-  return t ? '?' + t : ''
-}
-
 // Caché en memoria: al volver a una pantalla se muestra lo último al instante y se actualiza por detrás.
 const cache = new Map<string, unknown>()
 const oyentes = new Set<() => void>()

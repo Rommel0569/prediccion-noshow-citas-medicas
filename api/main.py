@@ -16,9 +16,10 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from noshow.config import RAIZ
+from noshow.contacto import voz
 from noshow.contacto.canales import ErrorCanal
 
-from . import gestion, nucleo, operacion
+from . import nucleo, operacion
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 DIST = RAIZ / "web" / "dist"
@@ -95,14 +96,23 @@ def cerrar_sesion(response: Response):
     return {"autenticado": False}
 
 
+# ------------------------------------------------------------------ voz de las llamadas
+@publico.api_route("/voz/{token}", methods=["GET", "POST"])
+def mensaje_de_voz(token: str):
+    """Twilio pide aquí lo que debe decir en cada llamada. Es pública, pero solo responde a direcciones firmadas."""
+    tw = nucleo.canales()["twilio"]
+    try:
+        texto = voz.leer(token, tw.token) if tw else None
+    except ValueError:
+        texto = None
+    if texto is None:
+        raise HTTPException(404, "Mensaje no disponible.")
+    return Response(voz.twiml(texto), media_type="application/xml")
+
+
 # ------------------------------------------------------------------ aplicación
 @asynccontextmanager
 async def ciclo_de_vida(_):
-    from noshow.contacto.equipo import cargar_equipo
-    try:
-        cargar_equipo()             # teléfonos del equipo desde config/equipo.local.csv, si el archivo existe
-    except Exception as e:
-        logging.getLogger("noshow").warning("Equipo: %s", type(e).__name__)
     nucleo.iniciar_servicios()
     yield
 
@@ -128,8 +138,7 @@ async def error_de_canal(_, e):
 
 
 app.include_router(publico)
-for modulo in (operacion, gestion):
-    app.include_router(modulo.rutas, prefix="/api", dependencies=[Depends(requiere_sesion)])
+app.include_router(operacion.rutas, prefix="/api", dependencies=[Depends(requiere_sesion)])
 
 
 @app.get("/_stcore/health")          # ruta de comprobación que ya tenía configurada el despliegue anterior

@@ -1,6 +1,6 @@
 """Servicio del bot: atiende a los pacientes de forma continua, sin intervención de nadie.
 
-Se inicia solo junto con la aplicación (app.py) o por separado con `python bot.py`. Un latido en la base evita que dos
+Se inicia solo junto con la web (api/nucleo.py). Un latido en la base evita que dos
 procesos atiendan el mismo bot a la vez.
 """
 import threading

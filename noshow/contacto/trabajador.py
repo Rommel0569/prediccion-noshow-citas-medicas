@@ -13,6 +13,12 @@ from .. import parametros
 from . import agenda_db, almacen, despacho, reasignacion
 
 LIMITE_POR_CICLO = 200
+MODO_MANUAL = "modo_manual"     # "1": el sistema no envía nada; deja cada contacto como gestión del personal
+SIN_ENVIOS = {"telegram": None, "twilio": None}
+
+
+def modo_manual():
+    return almacen.leer(MODO_MANUAL) == "1"
 
 
 def ciclo(canales, sistema, ahora=None, limite=LIMITE_POR_CICLO):
@@ -25,19 +31,20 @@ def _ciclo(canales, sistema, ahora, limite):
     cfg, nombre = parametros.cfg_activa(), parametros.establecimiento()
     horas = cfg.get("reasignacion", {}).get("horas_limite_confirmacion", 24)
     resumen = Counter()
+    manual = modo_manual()
 
     pendiente = agenda_db.construir(sistema, cfg, ahora.date(), estados=("agendada",))
     if not pendiente.empty:
-        prog = despacho.plan(pendiente, canales, ahora, llamada_automatica=True)
+        prog = despacho.plan(pendiente, canales, ahora, llamada_automatica=True, manual=manual)
         res, _ = despacho.ejecutar(prog, canales, nombre, limite)
         resumen.update(res)
-    esc = despacho.plan_escalamiento(canales, ahora)
+    esc = despacho.plan_escalamiento(canales, ahora, manual=manual)
     if not esc.empty:
         res, _ = despacho.ejecutar(esc, canales, nombre, limite)
         resumen["escalamientos"] += sum(v for k, v in res.items() if k != "omitidos")
 
     todas = agenda_db.construir(sistema, cfg, ahora.date(), estados=agenda_db.FUTURAS)
-    _, asignadas = reasignacion.reasignar(todas, canales, horas, ahora, nombre)
+    _, asignadas = reasignacion.reasignar(todas, SIN_ENVIOS if manual else canales, horas, ahora, nombre)
     resumen["cupos_reasignados"] += len(asignadas)
 
     almacen.guardar("trabajador_ultimo_ciclo", ahora.isoformat(timespec="seconds"))

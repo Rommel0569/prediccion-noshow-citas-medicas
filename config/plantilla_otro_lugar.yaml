@@ -1,6 +1,6 @@
 # PLANTILLA para aplicar el sistema en otro establecimiento (ej. hospital de Arequipa, Chile, Colombia).
 # Pasos: 1) exporte el historial de citas a CSV; 2) escriba aquí el nombre de cada columna;
-# 3) ejecute:  python entrenar.py --config config/mi_hospital.yaml
+# 3) ejecute:  python -m herramientas.entrenar --config config/mi_hospital.yaml
 # Las columnas marcadas "opcional" pueden dejarse vacías (null).
 
 nombre: "Hospital X - historial de citas"
