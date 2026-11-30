@@ -1,48 +1,27 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType, type FormEvent } from 'react'
+import { useEffect, useState, type ComponentType, type FormEvent } from 'react'
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import {
-  Activity, ArrowLeftRight, Building2, CalendarPlus, ClipboardCheck, ContactRound, LayoutDashboard, LogOut, Menu, MessagesSquare,
-  NotebookText, RadioTower, SlidersHorizontal, UserPlus, X, type LucideIcon,
+  ArrowLeftRight, CalendarCheck, CalendarPlus, LogOut, Menu, MessagesSquare, NotebookText, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { api, invalidar, SESION_VENCIDA, useApi } from './api'
-import { ProveedorFuente } from './fuente'
-import { Aviso, Boton, Campo, Emergentes, Esqueleto } from './ui'
-import Panel from './pages/Panel'
-import Admision from './pages/Admision'
-import Programar from './pages/Programar'
+import { Aviso, Boton, Campo, Emergentes } from './ui'
+import { ProveedorLlamada } from './Llamada'
+import Hoy from './pages/Hoy'
+import Pacientes from './pages/Pacientes'
+import NuevaCita from './pages/NuevaCita'
 import Citas from './pages/Citas'
-import Agenda from './pages/Agenda'
-import Registro from './pages/Registro'
-import Cupos from './pages/Cupos'
+import Espera from './pages/Espera'
+import Contactos from './pages/Contactos'
 
-const Indicadores = lazy(() => import('./pages/Indicadores'))
-const Modelo = lazy(() => import('./pages/Modelo'))
-const Canales = lazy(() => import('./pages/Canales'))
-const Configuracion = lazy(() => import('./pages/Configuracion'))
-const Establecimientos = lazy(() => import('./pages/Establecimientos'))
-
-type Pagina = { ruta: string; titulo: string; icono: LucideIcon; vista: ComponentType }
-const MENU: { grupo: string; paginas: Pagina[] }[] = [
-  { grupo: 'Operación', paginas: [
-    { ruta: '/', titulo: 'Panel de control', icono: LayoutDashboard, vista: Panel },
-    { ruta: '/admision', titulo: 'Admisión de pacientes', icono: UserPlus, vista: Admision },
-    { ruta: '/programar', titulo: 'Programación de citas', icono: CalendarPlus, vista: Programar },
-    { ruta: '/citas', titulo: 'Citas registradas', icono: NotebookText, vista: Citas },
-    { ruta: '/contactos', titulo: 'Agenda y contactos', icono: ContactRound, vista: Agenda },
-    { ruta: '/registro', titulo: 'Registro de contactos', icono: MessagesSquare, vista: Registro },
-    { ruta: '/cupos', titulo: 'Confirmaciones y cupos', icono: ArrowLeftRight, vista: Cupos },
-  ] },
-  { grupo: 'Análisis', paginas: [
-    { ruta: '/indicadores', titulo: 'Indicadores de gestión', icono: Activity, vista: Indicadores },
-    { ruta: '/calidad_modelo', titulo: 'Calidad del modelo', icono: ClipboardCheck, vista: Modelo },
-  ] },
-  { grupo: 'Administración', paginas: [
-    { ruta: '/canales', titulo: 'Canales de contacto', icono: RadioTower, vista: Canales },
-    { ruta: '/configuracion', titulo: 'Configuración', icono: SlidersHorizontal, vista: Configuracion },
-    { ruta: '/establecimientos', titulo: 'Incorporar establecimiento', icono: Building2, vista: Establecimientos },
-  ] },
+// Una pantalla por tarea del personal de admisión y citas, en el orden en que se usan.
+const PAGINAS: { ruta: string; titulo: string; icono: LucideIcon; vista: ComponentType }[] = [
+  { ruta: '/', titulo: 'Hoy', icono: CalendarCheck, vista: Hoy },
+  { ruta: '/pacientes', titulo: 'Pacientes', icono: Users, vista: Pacientes },
+  { ruta: '/nueva-cita', titulo: 'Nueva cita', icono: CalendarPlus, vista: NuevaCita },
+  { ruta: '/citas', titulo: 'Citas', icono: NotebookText, vista: Citas },
+  { ruta: '/espera', titulo: 'Lista de espera', icono: ArrowLeftRight, vista: Espera },
+  { ruta: '/contactos', titulo: 'Contactos realizados', icono: MessagesSquare, vista: Contactos },
 ]
-const PAGINAS = MENU.flatMap((g) => g.paginas)
 
 function Acceso({ entrar }: { entrar: () => void }) {
   const [clave, setClave] = useState('')
@@ -74,13 +53,13 @@ function Acceso({ entrar }: { entrar: () => void }) {
 function Sistema({ conClave, salir }: { conClave: boolean; salir: () => void }) {
   const { datos: estado } = useApi('/estado', { cada: 30000 })
   const [abierto, setAbierto] = useState(false)
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   useEffect(() => {
     setAbierto(false)
     window.scrollTo(0, 0)
-    document.title = `${PAGINAS.find((p) => p.ruta === pathname)?.titulo ?? 'Inicio'} | Gestión de Inasistencias`
+    document.title = `${PAGINAS.find((p) => p.ruta === pathname)?.titulo ?? 'Hoy'} | Gestión de Inasistencias`
   }, [pathname])
-  const canales = estado ? [estado.canales.telegram && 'Telegram', estado.canales.twilio && 'Twilio'].filter(Boolean).join(', ') : ''
+  const automaticos = estado && !estado.manual && estado.bot_activo
   return (
     <div className="marco">
       <aside className={abierto ? 'lateral abierto' : 'lateral'}>
@@ -88,37 +67,32 @@ function Sistema({ conClave, salir }: { conClave: boolean; salir: () => void }) 
           <img src="/logo.svg" alt="" width={34} height={34} />
           <div><b>Gestión de Inasistencias</b><span>{estado?.establecimiento ?? 'Consulta externa'}</span></div>
           <button type="button" className="boton-menu" onClick={() => setAbierto(!abierto)} aria-expanded={abierto} aria-label="Menú">
-            {abierto ? <X size={20} /> : <Menu size={20} />}
+            {abierto ? <X size={22} /> : <Menu size={22} />}
           </button>
         </div>
         <nav>
-          {MENU.map((g) => (
-            <div key={g.grupo}>
-              <h2>{g.grupo}</h2>
-              {g.paginas.map((p) => (
-                <NavLink key={p.ruta} to={p.ruta} end><p.icono size={17} aria-hidden />{p.titulo}</NavLink>
-              ))}
-            </div>
+          {PAGINAS.map((p) => (
+            <NavLink key={p.ruta} to={p.ruta} end><p.icono size={18} aria-hidden />{p.titulo}</NavLink>
           ))}
         </nav>
         <footer>
           {estado ? (
             <>
-              <span>Modelo: {estado.modelo} (AUC {estado.auc.toFixed(3).replace('.', ',')})</span>
-              <span>Canales: {canales || 'sin configurar'}</span>
-              <span><i className={estado.bot_activo ? 'punto activo' : 'punto'} />Servicio del bot {estado.bot_activo ? 'activo' : 'detenido'}</span>
+              <span><i className={automaticos ? 'punto activo' : 'punto'} />
+                {estado.manual ? 'Contactos a mano' : automaticos ? 'Avisos automáticos activos' : 'Avisos automáticos detenidos'}</span>
+              <span><i className={estado.canales.twilio ? 'punto activo' : 'punto'} />Llamadas desde la web {estado.canales.twilio ? 'disponibles' : 'no configuradas'}</span>
+              <span><i className={estado.canales.telegram ? 'punto activo' : 'punto'} />Telegram {estado.canales.telegram ? 'conectado' : 'no configurado'}</span>
             </>
           ) : <span>Conectando…</span>}
           {conClave && <button type="button" onClick={salir}><LogOut size={15} /> Cerrar sesión</button>}
         </footer>
       </aside>
       <main className="principal">
-        <Suspense fallback={<Esqueleto />}>
-          <Routes>
-            {PAGINAS.map((p) => <Route key={p.ruta} path={p.ruta} element={<p.vista />} />)}
-            <Route path="*" element={<Panel />} />
-          </Routes>
-        </Suspense>
+        <Routes>
+          {/* la clave reinicia el formulario al pasar de una cita nueva a reprogramar otra */}
+          {PAGINAS.map((p) => <Route key={p.ruta} path={p.ruta} element={<p.vista key={p.ruta === '/nueva-cita' ? search : p.ruta} />} />)}
+          <Route path="*" element={<Hoy />} />
+        </Routes>
       </main>
     </div>
   )
@@ -147,10 +121,10 @@ export default function App() {
   if (!sesion.autenticado) return <Acceso entrar={() => { invalidar(); revisar() }} />
   return (
     <Emergentes>
-      <ProveedorFuente>
+      <ProveedorLlamada>
         <Sistema conClave={sesion.requiere}
           salir={async () => { await api('/sesion', { metodo: 'DELETE' }).catch(() => {}); invalidar(); revisar() }} />
-      </ProveedorFuente>
+      </ProveedorLlamada>
     </Emergentes>
   )
 }

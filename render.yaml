@@ -1,4 +1,4 @@
-﻿# Plano de despliegue gratuito en Render (web + bot en un solo servicio). La base de datos está en Neon (Postgres gratis).
+﻿# Plano de despliegue gratuito en Render (web, bot y planificador en un solo proceso). La base de datos está en Neon (Postgres gratis).
 # Guía paso a paso: DESPLIEGUE.md
 services:
   - type: web
@@ -22,4 +22,5 @@ services:
       - key: APP_PASSWORD             # contraseña de acceso a la web
         sync: false
       # Twilio (opcional): agregue TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN y TWILIO_FROM después, en Environment del servicio.
+      # Las llamadas piden el mensaje a la dirección del servicio (RENDER_EXTERNAL_URL, que Render define solo).
 

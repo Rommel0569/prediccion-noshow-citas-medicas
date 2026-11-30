@@ -314,6 +314,10 @@ def registrar_respuesta(id_cita, respuesta):
     _ejecutar("UPDATE contactos SET respuesta=?, respondido_en=? WHERE id=("
               "SELECT MAX(id) FROM contactos WHERE id_cita=? AND estado IN ('enviado','pendiente_manual','realizado'))",
               (respuesta, ahora(), str(id_cita)))
+    _aplicar_a_cita(id_cita, respuesta)
+
+
+def _aplicar_a_cita(id_cita, respuesta):
     nuevo = {"confirmo": "confirmada", "cancelo": "cancelada", "reprogramo": "reprogramacion_solicitada"}.get(respuesta)
     if nuevo:
         _ejecutar("UPDATE citas SET estado=? WHERE id_cita=? AND estado IN ('agendada','confirmada','reprogramacion_solicitada')",
@@ -324,6 +328,22 @@ def registrar_resultado_manual(id_contacto, respuesta):
     """Resultado de una llamada o visita hecha por el personal."""
     _ejecutar("UPDATE contactos SET estado='realizado', enviado_en=COALESCE(enviado_en,?), respuesta=?, respondido_en=? WHERE id=?",
               (ahora(), respuesta, ahora(), int(id_contacto)))
+    r = obtener_contacto(id_contacto)
+    if r and r["id_cita"]:
+        _aplicar_a_cita(r["id_cita"], respuesta)
+
+
+def obtener_contacto(id_contacto):
+    r = _consultar("SELECT * FROM contactos WHERE id=?", (int(id_contacto),))
+    return r[0] if r else None
+
+
+def segundos_desde_ultima_llamada(id_paciente):
+    r = _consultar("SELECT MAX(enviado_en) AS ultimo FROM contactos WHERE id_paciente=? AND canal='llamada' AND referencia IS NOT NULL",
+                   (str(id_paciente),))
+    if not r or not r[0]["ultimo"]:
+        return None
+    return (datetime.now() - datetime.fromisoformat(r[0]["ultimo"])).total_seconds()
 
 
 def id_paciente_de_cita(id_cita):

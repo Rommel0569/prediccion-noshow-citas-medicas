@@ -1,25 +1,24 @@
-"""Rutas de operación diaria: panel, admisión, programación, citas, agenda, contactos y cupos."""
+"""Rutas del personal de admisión y citas: pendientes del día, pacientes, citas, llamadas y lista de espera."""
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 import pandas as pd
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
-from starlette.concurrency import run_in_threadpool
 
 from noshow import NOMBRES_LEGIBLES, parametros
-from noshow.contacto import almacen, despacho, reasignacion, respuestas, servicio
+from noshow.contacto import agenda_db, almacen, despacho, mensajes, reasignacion, respuestas, servicio, trabajador
 from noshow.contacto.canales import ErrorCanal
-from noshow.cupos import generar_lista_espera, liberar_y_reasignar, simular_confirmacion
-from noshow.impacto import resumen_agenda
 from noshow.recomendacion import recomendar
+from noshow.variables import agregar_historial
 
 from . import nucleo
 
 rutas = APIRouter()
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
-MAX_CSV = 5 * 1024 * 1024
+DIAS_PROXIMOS = 7
+ESPERA_ENTRE_LLAMADAS = 60      # segundos: evita llamar dos veces al mismo paciente por un doble clic
 
 
 def _id(texto):
@@ -29,155 +28,129 @@ def _id(texto):
     return texto
 
 
-def _csv(df, nombre):
-    seguro = df.copy()
-    for col in seguro.select_dtypes(include="object"):          # evita fórmulas al abrir en una hoja de cálculo
-        seguro[col] = seguro[col].map(lambda v: f"'{v}" if isinstance(v, str) and v[:1] in "=+-@" else v)
-    return Response(seguro.to_csv(index=False).encode("utf-8-sig"), media_type="text/csv",
-                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+def _paciente(id_paciente):
+    p = almacen.obtener_paciente(_id(id_paciente))
+    if not p:
+        raise HTTPException(404, "El paciente no está registrado. Regístrelo en Pacientes.")
+    return p
 
 
-async def leer_csv(request):
-    contenido = bytearray()
-    async for trozo in request.stream():
-        contenido += trozo
-        if len(contenido) > MAX_CSV:
-            raise HTTPException(413, "El archivo supera los 5 MB.")
-    if not contenido:
-        raise HTTPException(422, "El archivo está vacío.")
-    return bytes(contenido)
+def _cita(id_cita):
+    c = almacen.obtener_cita(id_cita)
+    if not c:
+        raise HTTPException(404, "La cita no existe.")
+    return c
 
 
-# ------------------------------------------------------------------ estado general
+# ------------------------------------------------------------------ estado general y envíos
 @rutas.get("/estado")
 def estado():
     def calcular():
-        s = nucleo.sistema()
         c = nucleo.canales()
-        elegido = s.info["modelo_elegido"]
-        return {"modelo": elegido, "auc": s.info["prueba"][elegido]["auc"],
-                "canales": {"telegram": bool(c["telegram"]), "twilio": bool(c["twilio"])},
-                "bot_activo": servicio.activo(), "en_nube": nucleo.en_nube(),
+        return {"canales": {"telegram": bool(c["telegram"]), "twilio": bool(c["twilio"])},
+                "bot_activo": servicio.activo(), "manual": trabajador.modo_manual(),
                 "establecimiento": parametros.establecimiento()}
-    return nucleo.cache.obtener("estado", calcular, ttl=15)
+    return nucleo.cache.obtener("estado", calcular, ttl=10)
 
 
 @rutas.get("/catalogos")
 def catalogos():
-    s = nucleo.sistema()
-    return {"zonas": sorted(s.codificador.tasas_), "servicios": parametros.servicios(), "ejemplos": nucleo.ejemplos(),
-            "especialidades_modelo": sorted(s.cod_servicio.tasas_) if "tasa_servicio" in s.variables else [],
-            "usa_turno": "turno_tarde" in s.variables}
+    return {"zonas": sorted(nucleo.sistema().codificador.tasas_), "servicios": parametros.servicios()}
 
 
-# ------------------------------------------------------------------ agenda
-def _vista_agenda(ag):
-    v = ag.reindex(columns=["id_cita", "fecha_cita", "edad", "dias_anticipacion", "faltas_previas", "probabilidad",
-                            "nivel", "canal_accion", "canal_disponible", "momento", "costo"])
-    v["id_cita"] = v["id_cita"].astype(str).str.replace(r"\.0$", "", regex=True)
-    return v
+class Modo(BaseModel):
+    manual: bool
 
 
-def _agenda(fuente):
-    ag, cfg, fuente, nombre = nucleo.agenda(fuente)
-    return ag, cfg, {"fuente": fuente, "fuente_nombre": nombre}
+@rutas.put("/modo")
+def cambiar_modo(m: Modo):
+    """Envíos automáticos, o modo manual: el sistema solo prepara las gestiones y el personal llama o escribe."""
+    almacen.guardar(trabajador.MODO_MANUAL, "1" if m.manual else "0")
+    return {"manual": m.manual}
 
 
-@rutas.get("/panel")
-def panel(fuente: str = ""):
-    ag, cfg, meta = _agenda(fuente)
+@rutas.post("/contactar")
+def contactar_ahora():
+    """Ejecuta ya la revisión que el sistema hace solo cada pocos minutos."""
+    return {"resultado": trabajador.ciclo(nucleo.canales(), nucleo.sistema())}
+
+
+# ------------------------------------------------------------------ pendientes del día
+def _citas_evaluadas():
+    ag, _ = nucleo.agenda()
     if ag.empty:
-        return {**meta, "vacia": True}
-    r = resumen_agenda(ag, {}, cfg)
-    return {**meta, "vacia": False, "resumen": r,
-            "capacidad": cfg["niveles"]["alto_percentil"], "valor_consulta": cfg["costos"]["valor_consulta"],
-            "prioridad": nucleo.registros(_vista_agenda(ag[ag["prioridad_llamada"]].head(10)))}
+        return {}
+    v = ag[["id_cita", "probabilidad", "nivel", "accion"]]
+    return {r["id_cita"]: r for r in nucleo.registros(v)}
 
 
-def _filtrar(ag, niveles, acciones, buscar):
-    v = _vista_agenda(ag)
-    if niveles:
-        v = v[v["nivel"].isin(niveles.split(","))]
-    if acciones:
-        v = v[v["canal_accion"].isin(acciones.split(","))]
-    if buscar.strip():
-        v = v[v["id_cita"].str.contains(buscar.strip(), case=False, regex=False)]
-    return v
+def _liberables():
+    ag, cfg = nucleo.agenda()
+    lib = reasignacion.cupos_liberables(ag, _horas(cfg), datetime.now())
+    if not lib.empty:
+        lib = lib[~lib["id_cita"].isin(almacen.reasignaciones_vigentes())].copy()
+        lib["fecha_cita"] = lib["fecha_cita"].astype(str)
+    return nucleo.registros(lib)
 
 
-@rutas.get("/agenda")
-def ver_agenda(fuente: str = "", niveles: str = "", acciones: str = "", buscar: str = Query("", max_length=40),
-               pagina: int = Query(1, ge=1), por_pagina: int = Query(50, ge=10, le=200)):
-    ag, cfg, meta = _agenda(fuente)
-    if ag.empty:
-        return {**meta, "vacia": True}
-    v = _filtrar(ag, niveles, acciones, buscar)
-    paginas = max(1, -(-len(v) // por_pagina))
-    pagina = min(pagina, paginas)
-    return {**meta, "vacia": False, "total": len(ag), "filtradas": len(v), "pagina": pagina, "paginas": paginas,
-            "capacidad": cfg["niveles"]["alto_percentil"], "canal_simulado": bool(ag["canal_simulado"].any()),
-            "acciones": {k: int(n) for k, n in ag["canal_accion"].value_counts().items()},
-            "filas": nucleo.registros(v.iloc[(pagina - 1) * por_pagina: pagina * por_pagina])}
+def _horas(cfg):
+    return cfg.get("reasignacion", {}).get("horas_limite_confirmacion", 24)
 
 
-@rutas.get("/agenda/csv")
-def exportar_agenda(fuente: str = "", niveles: str = "", acciones: str = "", buscar: str = ""):
-    ag, _, _ = _agenda(fuente)
-    if ag.empty:
-        raise HTTPException(404, "No hay citas para exportar.")
-    return _csv(_filtrar(ag, niveles, acciones, buscar), "agenda_priorizada.csv")
+@rutas.get("/hoy")
+def hoy():
+    def calcular():
+        hoy_, limite = str(date.today()), str(date.today() + timedelta(DIAS_PROXIMOS))
+        citas, dest = almacen.citas_por_id(), almacen.destinatarios_activos()
+        evaluadas, nombre = _citas_evaluadas(), parametros.establecimiento()
+        contactos_df = almacen.listar_contactos()
+        todos = contactos_df.to_dict("records") if not contactos_df.empty else []
+        sin_respuesta = Counter(c["id_cita"] for c in todos if c["respuesta"] == "sin_respuesta" and c["id_cita"])
+
+        pendientes, vistos = [], set()
+        for p in reversed(todos):                               # del más antiguo al más reciente
+            if p["estado"] != "pendiente_manual":
+                continue
+            c = citas.get(p["id_cita"])
+            if p["tipo"] != "consulta" and c and (c["fecha_cita"] < hoy_ or c["estado"] != "agendada"):
+                continue                                        # la cita ya pasó o el paciente ya respondió
+            clave = (p["id_paciente"], p["id_cita"], p["tipo"] == "consulta")
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            guion = None if p["tipo"] == "consulta" else despacho.guion(
+                p["tipo"], p["fecha_cita"], (c or {}).get("servicio") or "", nombre)
+            pendientes.append({
+                "id": int(p["id"]), "tipo": p["tipo"], "id_paciente": p["id_paciente"], "id_cita": p["id_cita"],
+                "fecha_cita": p["fecha_cita"], "motivo": p["referencia"] if isinstance(p["referencia"], str) else "",
+                "mensaje": guion, "telefono": dest.get((p["id_paciente"], "telefono"), ""),
+                "intentos": sin_respuesta.get(p["id_cita"], 0),
+                "nivel": evaluadas.get(p["id_cita"], {}).get("nivel"),
+                "probabilidad": evaluadas.get(p["id_cita"], {}).get("probabilidad")})
+        pendientes.sort(key=lambda x: (x["fecha_cita"] or "9999", -(x["probabilidad"] or 0)))
+
+        proximas, reprogramar = [], []
+        for c in citas.values():
+            if c["fecha_cita"] < hoy_ or c["estado"] not in nucleo.VIGENTES:
+                continue
+            fila = {**{k: c[k] for k in ("id_cita", "id_paciente", "fecha_cita", "servicio", "turno", "estado")},
+                    **{k: evaluadas.get(c["id_cita"], {}).get(k) for k in ("probabilidad", "nivel", "accion")},
+                    "con_telefono": (c["id_paciente"], "telefono") in dest}
+            if c["estado"] == "reprogramacion_solicitada":
+                reprogramar.append(fila)
+            elif c["fecha_cita"] <= limite:
+                proximas.append(fila)
+        orden = {"agendada": 0, "confirmada": 1}
+        proximas.sort(key=lambda x: (orden[x["estado"]], x["fecha_cita"], -(x["probabilidad"] or 0)))
+        cupos = _liberables()
+        return {"pendientes": pendientes, "reprogramar": sorted(reprogramar, key=lambda x: x["fecha_cita"]),
+                "proximas": proximas[:200], "dias": DIAS_PROXIMOS, "cupos_libres": len(cupos),
+                "sin_confirmar": sum(f["estado"] == "agendada" for f in proximas),
+                "confirmadas": sum(f["estado"] == "confirmada" for f in proximas)}
+    return nucleo.cache.obtener(("hoy", str(date.today())), calcular, ttl=15)
 
 
-@rutas.post("/agenda/archivo")
-async def cargar_agenda(request: Request, nombre: str = Query("agenda.csv", max_length=120)):
-    contenido = await leer_csv(request)
-    try:
-        clave, n = await run_in_threadpool(nucleo.guardar_archivo, nombre, contenido)
-    except ValueError as e:
-        raise HTTPException(422, f"El archivo no tiene el formato esperado. {e}") from None
-    return {"fuente": f"archivo:{clave}", "nombre": nombre, "citas": n}
-
-
-class Envio(BaseModel):
-    fuente: str = Field("", max_length=40)
-    referencia: date
-    limite: int = Field(25, ge=1, le=5000)
-    ignorar_ventana: bool = False
-    llamada_automatica: bool = False
-    autoriza: bool = False
-
-
-def _plan(p: Envio):
-    ag, _, _ = _agenda(p.fuente)
-    c = nucleo.canales()
-    if ag.empty:
-        return pd.DataFrame(columns=despacho.COLUMNAS), c
-    return despacho.plan(ag, c, p.referencia, p.ignorar_ventana, p.llamada_automatica and bool(c["twilio"])), c
-
-
-@rutas.post("/agenda/plan")
-def plan_de_contactos(p: Envio):
-    prog, c = _plan(p)
-    listos = prog[prog["estado"] == "Listo"]
-    resumen = Counter(zip(prog["tipo"], prog["estado"]))
-    detalle = pd.concat([listos, prog[prog["estado"] != "Listo"]]).head(100)
-    return {"hay_canales": any(c.values()), "twilio": bool(c["twilio"]), "total": len(prog), "listos": len(listos),
-            "destinos": {k: int(n) for k, n in listos["destino"].value_counts().items()},
-            "resumen": [{"tipo": despacho.ETIQUETA_TIPO[t], "estado": e, "cantidad": n} for (t, e), n in resumen.items()],
-            "detalle": nucleo.registros(detalle.drop(columns=["servicio", "dias"]))}
-
-
-@rutas.post("/agenda/ejecutar")
-def ejecutar_contactos(p: Envio):
-    if not p.autoriza:
-        raise HTTPException(422, "Confirme el envío a pacientes con consentimiento registrado.")
-    with despacho.OPERACION:
-        prog, c = _plan(p)
-        resultado, errores = despacho.ejecutar(prog, c, parametros.establecimiento(), p.limite)
-    return {"resultado": resultado, "errores": errores[:5]}
-
-
-# ------------------------------------------------------------------ admisión
+# ------------------------------------------------------------------ pacientes
 class Paciente(BaseModel):
     id_paciente: str = Field(max_length=40)
     edad: int = Field(ge=0, le=110)
@@ -187,6 +160,7 @@ class Paciente(BaseModel):
     hipertension: bool = False
     diabetes: bool = False
     consentimiento: bool = False
+    actualizar: bool = False
 
 
 def _qr(texto):
@@ -203,15 +177,39 @@ def _enlace(id_paciente, tg):
 def pacientes():
     def calcular():
         p = almacen.listar_pacientes()
-        if not p.empty:
-            p["telefono"] = p["telefono"].map(lambda t: "•" * max(len(t) - 3, 0) + t[-3:] if t else "")
+        if p.empty:
+            return []
+        p = p.drop_duplicates("id_paciente")
+        p["telefono"] = p["telefono"].map(lambda t: "•" * max(len(t) - 3, 0) + t[-3:] if t else "")
+        hoy_ = str(date.today())
+        proximas = {}
+        for c in sorted(almacen.citas_por_id().values(), key=lambda c: c["fecha_cita"]):
+            if c["fecha_cita"] >= hoy_ and c["estado"] in nucleo.VIGENTES:
+                proximas.setdefault(c["id_paciente"], c["fecha_cita"])
+        p["proxima_cita"] = p["id_paciente"].map(proximas)
         return nucleo.registros(p)
     return {"pacientes": nucleo.cache.obtener("pacientes", calcular, ttl=4),
-            "telegram": bool(nucleo.canales()["telegram"]), "bot_activo": servicio.activo()}
+            "telegram": bool(nucleo.canales()["telegram"])}
+
+
+@rutas.get("/pacientes/{id_paciente}")
+def ver_paciente(id_paciente: str):
+    p, nombre = _paciente(id_paciente), parametros.establecimiento()
+    dest = almacen.destinatarios_activos()
+    citas = almacen.citas_de_paciente(p["id_paciente"], desde=date.today())
+    pasadas = [c for c in almacen.citas_de_paciente(p["id_paciente"], solo_vigentes=False)
+               if c["estado"] in ("atendida", "no_asistio")]
+    return {"paciente": {k: p[k] for k in ("id_paciente", "edad", "zona", "subsidio", "hipertension", "diabetes", "telefono")},
+            "telefono_autorizado": dest.get((p["id_paciente"], "telefono"), ""),
+            "telegram_verificado": (p["id_paciente"], "telegram") in dest,
+            "citas": [{**{k: c[k] for k in ("id_cita", "fecha_cita", "servicio", "turno", "estado")},
+                       "guion": mensajes.llamada(c["fecha_cita"], c["servicio"], nombre)} for c in citas],
+            "guion": mensajes.llamada_general(nombre), "twilio": bool(nucleo.canales()["twilio"]),
+            "historial": {"citas": len(pasadas), "inasistencias": sum(c["estado"] == "no_asistio" for c in pasadas)}}
 
 
 @rutas.post("/pacientes")
-def registrar_paciente(p: Paciente):
+def guardar_paciente(p: Paciente):
     id_paciente = _id(p.id_paciente)
     digitos = "".join(ch for ch in p.telefono if ch.isdigit())
     if not 9 <= len(digitos) <= 15:
@@ -219,47 +217,35 @@ def registrar_paciente(p: Paciente):
     if not p.consentimiento:
         raise HTTPException(422, "Se requiere el consentimiento del paciente para continuar.")
     telefono = "+" + digitos if len(digitos) > 9 else "+51" + digitos
+    anterior = almacen.obtener_paciente(id_paciente)
+    if anterior and not p.actualizar:
+        raise HTTPException(409, "Ese N.° de historia ya está registrado. Búsquelo en la lista y use Editar.")
     almacen.registrar_paciente(id_paciente, p.edad, p.zona, p.subsidio, p.hipertension, p.diabetes, telefono, True)
     almacen.registrar_destinatario(id_paciente, "telefono", telefono)     # con su consentimiento pasa a ser canal
+    if anterior and anterior["telefono"] != telefono:       # número nuevo: el Telegram debe volver a verificarse
+        almacen.desactivar_destinatario(id_paciente, "telegram")
     tg, vinculo, aviso = nucleo.canales()["telegram"], None, None
-    if tg:
+    if tg and (id_paciente, "telegram") not in almacen.destinatarios_activos():
         try:
             vinculo = _enlace(id_paciente, tg)
         except ErrorCanal as e:
             aviso = str(e)
-    return {"id_paciente": id_paciente, "vinculo": vinculo, "aviso": aviso}
+    return {"id_paciente": id_paciente, "vinculo": vinculo, "aviso": aviso, "actualizado": bool(anterior)}
 
 
 @rutas.post("/pacientes/{id_paciente}/enlace")
 def nuevo_enlace(id_paciente: str):
+    p = _paciente(id_paciente)
     tg = nucleo.canales()["telegram"]
     if not tg:
         raise HTTPException(409, "Telegram no está configurado.")
-    if not almacen.obtener_paciente(id_paciente):
-        raise HTTPException(404, "El paciente no está registrado.")
-    return _enlace(id_paciente, tg)
+    return _enlace(p["id_paciente"], tg)
 
 
-# ------------------------------------------------------------------ programación de citas
-@rutas.get("/pacientes/{id_paciente}/ficha")
-def ficha(id_paciente: str, fecha_cita: date):
-    id_paciente = _id(id_paciente)
-    return {"ficha": nucleo.datos_del_paciente(id_paciente, fecha_cita),
-            "registrado": bool(almacen.obtener_paciente(id_paciente))}
-
-
-class Caso(BaseModel):
-    fecha_registro: date
+# ------------------------------------------------------------------ citas
+class Consulta(BaseModel):
+    id_paciente: str = Field(max_length=40)
     fecha_cita: date
-    edad: int = Field(ge=0, le=110)
-    faltas_previas: int = Field(0, ge=0, le=500)
-    zona: str = Field("", max_length=80)
-    canal_disponible: Literal["whatsapp", "sms_voz", "ninguno"] = "whatsapp"
-    subsidio: bool = False
-    hipertension: bool = False
-    diabetes: bool = False
-    servicio: str = Field("", max_length=80)
-    turno_tarde: bool = False
 
 
 def _factor(var, aporte, valor):
@@ -277,105 +263,223 @@ def _factor(var, aporte, valor):
 
 
 @rutas.post("/evaluar")
-def evaluar(c: Caso):
-    if c.fecha_cita < c.fecha_registro:
-        raise HTTPException(422, "La fecha de la cita no puede ser anterior a la fecha de registro.")
-    s, cfg = nucleo.sistema(), parametros.cfg_activa()
+def evaluar(c: Consulta):
+    """Riesgo de una cita que se quiere dar, con los datos que admisión ya tiene del paciente."""
+    p = _paciente(c.id_paciente)
+    hoy_ = date.today()
+    if c.fecha_cita < hoy_:
+        raise HTTPException(422, "La fecha de la cita no puede ser anterior a hoy.")
+    dest = almacen.destinatarios_activos()
+    pasadas = [x for x in almacen.citas_de_paciente(p["id_paciente"], solo_vigentes=False)
+               if x["estado"] in ("atendida", "no_asistio") and x["fecha_cita"] < str(c.fecha_cita)]
     caso = pd.DataFrame([{
-        "id_cita": "CASO", "id_paciente": "CASO", "fecha_registro": pd.Timestamp(c.fecha_registro),
-        "fecha_cita": pd.Timestamp(c.fecha_cita), "dias_anticipacion": (c.fecha_cita - c.fecha_registro).days,
-        "dia_semana": c.fecha_cita.weekday(), "edad": c.edad, "zona": c.zona.upper(), "subsidio": int(c.subsidio),
-        "hipertension": int(c.hipertension), "diabetes": int(c.diabetes), "faltas_previas": c.faltas_previas,
-        "canal_disponible": c.canal_disponible, "servicio": c.servicio, "turno_tarde": int(c.turno_tarde)}])
-    p = s.probabilidad(caso)
-    r = recomendar(caso, p, s.nivel(p), cfg, s.info).iloc[0]
+        "id_cita": "CASO", "id_paciente": p["id_paciente"], "fecha_registro": pd.Timestamp(hoy_),
+        "fecha_cita": pd.Timestamp(c.fecha_cita), "dias_anticipacion": (c.fecha_cita - hoy_).days,
+        "dia_semana": c.fecha_cita.weekday(), "edad": p["edad"], "zona": (p["zona"] or "SIN ZONA").upper(),
+        "subsidio": p["subsidio"], "hipertension": p["hipertension"], "diabetes": p["diabetes"],
+        "canal_disponible": agenda_db.canal_disponible(p["id_paciente"], dest), "servicio": "", "turno_tarde": 0}])
+    historial = pd.DataFrame({"id_paciente": [x["id_paciente"] for x in pasadas],
+                              "fecha_cita": pd.to_datetime([x["fecha_cita"] for x in pasadas]),
+                              "falto": [int(x["estado"] == "no_asistio") for x in pasadas]})
+    caso = agregar_historial(caso, historial if len(historial) else None)
+    s, cfg = nucleo.sistema(), parametros.cfg_activa()
+    prob = s.probabilidad(caso)
+    r = recomendar(caso, prob, s.nivel(prob), cfg, s.info).iloc[0]
     try:
         factores = [_factor(*f) for f in nucleo.explicador().explicar(caso)[0]]
     except Exception:                       # la explicación no debe impedir usar la predicción
         factores = []
-    return {"probabilidad": float(p[0]), "nivel": str(r["nivel"]),
-            "con_intervencion": float(r["probabilidad_con_intervencion"]), "dias": (c.fecha_cita - c.fecha_registro).days,
-            "accion": r["accion"], "canal": r["canal_accion"], "momento": r["momento"], "costo": float(r["costo"]),
-            "cortes": s.cortes, "factores": factores}
+    return {"probabilidad": float(prob[0]), "nivel": str(r["nivel"]), "accion": r["accion"], "momento": r["momento"],
+            "faltas_previas": int(caso["faltas_previas"].iloc[0]), "citas_previas": len(pasadas), "factores": factores}
 
 
 class Cita(BaseModel):
     id_paciente: str = Field(max_length=40)
     fecha_cita: date
-    fecha_registro: date
-    servicio: str = Field(max_length=80)
+    servicio: str = Field(min_length=1, max_length=80)
     turno: Literal["Mañana", "Tarde"] = "Mañana"
+    reemplaza: str = Field("", max_length=40)
 
 
 @rutas.post("/citas")
 def agendar(c: Cita):
-    id_paciente = _id(c.id_paciente)
-    if not almacen.obtener_paciente(id_paciente):
-        raise HTTPException(409, "Para agendar, el paciente debe estar registrado en Admisión de pacientes.")
-    if c.fecha_cita < c.fecha_registro:
-        raise HTTPException(422, "La fecha de la cita no puede ser anterior a la fecha de registro.")
-    return {"id_cita": almacen.agendar_cita(id_paciente, c.fecha_cita, c.servicio, c.turno, c.fecha_registro)}
+    p = _paciente(c.id_paciente)
+    if c.fecha_cita < date.today():
+        raise HTTPException(422, "La fecha de la cita no puede ser anterior a hoy.")
+    anterior = _cita(c.reemplaza) if c.reemplaza else None
+    if anterior and anterior["id_paciente"] != p["id_paciente"]:
+        raise HTTPException(422, "La cita que se reprograma es de otro paciente.")
+    if any(x["fecha_cita"] == str(c.fecha_cita) and x["servicio"] == c.servicio and x["id_cita"] != c.reemplaza
+           for x in almacen.citas_de_paciente(p["id_paciente"], desde=c.fecha_cita)):
+        raise HTTPException(409, "El paciente ya tiene una cita de esa especialidad ese día.")
+    id_cita = almacen.agendar_cita(p["id_paciente"], c.fecha_cita, c.servicio, c.turno)
+    if anterior and anterior["estado"] in nucleo.VIGENTES:      # el cupo anterior queda libre para la lista de espera
+        almacen.actualizar_estado_cita(c.reemplaza, "cancelada")
+    return {"id_cita": id_cita}
 
 
 @rutas.get("/citas")
 def citas():
     def calcular():
         df = almacen.listar_citas()
-        conteo = df["estado"].value_counts().to_dict() if not df.empty else {}
-        hoy = str(date.today())
-        vencidas = df[df["estado"].isin(["agendada", "confirmada"]) & (df["fecha_cita"] <= hoy)] if not df.empty else df
-        return {"total": len(df), "conteo": {k: int(v) for k, v in conteo.items()},
-                "vencidas": nucleo.registros(vencidas.head(200)), "citas": nucleo.registros(df.head(500))}
-    return nucleo.cache.obtener(("citas", str(date.today())), calcular)
+        if df.empty:
+            return {"total": 0, "citas": []}
+        evaluadas, dest = _citas_evaluadas(), almacen.destinatarios_activos()
+        hoy_ = str(date.today())
+        orden = pd.concat([df[df["fecha_cita"] >= hoy_].sort_values("fecha_cita"), df[df["fecha_cita"] < hoy_]])
+        filas = nucleo.registros(orden.head(600)[["id_cita", "id_paciente", "fecha_cita", "servicio", "turno", "estado"]])
+        for f in filas:
+            f["nivel"] = evaluadas.get(f["id_cita"], {}).get("nivel")
+            f["probabilidad"] = evaluadas.get(f["id_cita"], {}).get("probabilidad")
+            f["con_telefono"] = (f["id_paciente"], "telefono") in dest
+        return {"total": len(df), "citas": filas}
+    return nucleo.cache.obtener(("citas", str(date.today())), calcular, ttl=15)
 
 
-class Asistencia(BaseModel):
-    id_cita: str = Field(max_length=40)
-    asistio: bool
+class Estado(BaseModel):
+    estado: Literal["confirmada", "cancelada", "atendida", "no_asistio"]
 
 
-@rutas.post("/citas/asistencia")
-def asistencia(resultados: list[Asistencia]):
-    for r in resultados[:500]:
-        almacen.registrar_asistencia(r.id_cita, r.asistio)
-    return {"guardados": len(resultados[:500])}
+@rutas.post("/citas/{id_cita}/estado")
+def cambiar_estado(id_cita: str, e: Estado):
+    c = _cita(id_cita)
+    if e.estado in ("confirmada", "cancelada"):
+        if c["estado"] not in nucleo.VIGENTES or c["fecha_cita"] < str(date.today()):
+            raise HTTPException(409, "Esa cita ya no se puede modificar.")
+        respuesta = "confirmo" if e.estado == "confirmada" else "cancelo"
+        almacen.registrar_respuesta(id_cita, respuesta)
+    else:
+        if c["fecha_cita"] > str(date.today()):
+            raise HTTPException(409, "La asistencia se registra el día de la cita o después.")
+        almacen.registrar_asistencia(id_cita, e.estado == "atendida")
+    return {"estado": e.estado}
 
 
-# ------------------------------------------------------------------ registro de contactos
+# ------------------------------------------------------------------ llamadas
+ESTADOS_LLAMADA = {"queued": "En cola", "initiated": "Iniciando", "ringing": "Timbrando", "in-progress": "En curso",
+                   "completed": "Finalizada", "busy": "Ocupado", "no-answer": "No contestó", "failed": "No se pudo completar",
+                   "canceled": "Cancelada"}
+FINALES = ("completed", "busy", "no-answer", "failed", "canceled")
+
+
+def _explicar_fallo(error):
+    t = str(error).lower()
+    if "unverified" in t or "not verified" in t:
+        return ("La cuenta de prueba de Twilio solo llama a números verificados. Verifique este número en Twilio o marque "
+                "desde su teléfono.")
+    if "permission" in t or "not authorized to call" in t:
+        return "Twilio no tiene habilitadas las llamadas a ese país. Actívelas en Voice > Geo permissions."
+    return str(error)
+
+
+class Llamada(BaseModel):
+    id_paciente: str = Field(max_length=40)
+    id_cita: str = Field("", max_length=40)
+
+
+@rutas.post("/llamadas")
+def llamar(p: Llamada):
+    """Llama al teléfono autorizado del paciente y deja el intento en el registro."""
+    paciente = _paciente(p.id_paciente)
+    id_paciente = paciente["id_paciente"]
+    tw = nucleo.canales()["twilio"]
+    if not tw:
+        raise HTTPException(409, "Las llamadas desde la web no están configuradas. Marque desde su teléfono.")
+    telefono = almacen.destinatarios_activos().get((id_paciente, "telefono"))
+    if not telefono:
+        raise HTTPException(409, "El paciente no tiene un teléfono autorizado. Actualice sus datos en Pacientes.")
+    with despacho.OPERACION:
+        hace = almacen.segundos_desde_ultima_llamada(id_paciente)
+        if hace is not None and hace < ESPERA_ENTRE_LLAMADAS:
+            raise HTTPException(429, f"Acaba de llamar a este paciente. Espere {int(ESPERA_ENTRE_LLAMADAS - hace) + 1} s.")
+        cita = almacen.obtener_cita(p.id_cita) if p.id_cita else next(iter(
+            almacen.citas_de_paciente(id_paciente, desde=date.today())), None)
+        nombre = parametros.establecimiento()
+        fecha = cita["fecha_cita"] if cita else ""
+        texto = mensajes.llamada(fecha, cita["servicio"], nombre) if cita else mensajes.llamada_general(nombre)
+        base = (cita["id_cita"] if cita else "", id_paciente, "llamada", "llamada", fecha)
+        try:
+            referencia = tw.llamar(telefono, texto)
+        except ErrorCanal as e:
+            almacen.registrar_contacto(*base, "error", error=str(e))
+            raise HTTPException(502, _explicar_fallo(e)) from None
+        id_contacto = almacen.registrar_contacto(*base, "enviado", referencia=referencia)
+    # con una dirección fija (TwiML Bin o de prueba) el audio no es el texto que prepara el sistema
+    return {"id_contacto": id_contacto, "mensaje": texto, "mensaje_propio": bool(tw.url_publica or not tw.url_llamada)}
+
+
+@rutas.get("/llamadas/{id_contacto}")
+def estado_de_llamada(id_contacto: int):
+    c = almacen.obtener_contacto(id_contacto)
+    tw = nucleo.canales()["twilio"]
+    if not c or c["canal"] != "llamada" or not c["referencia"] or not tw:
+        raise HTTPException(404, "No hay una llamada del sistema con ese número.")
+    estado_, segundos = tw.estado_llamada(c["referencia"])
+    return {"estado": estado_, "texto": ESTADOS_LLAMADA.get(estado_, estado_), "segundos": segundos,
+            "final": estado_ in FINALES}
+
+
+class Resultado(BaseModel):
+    id_paciente: str = Field(max_length=40)
+    respuesta: Literal["confirmo", "cancelo", "reprogramo", "sin_respuesta", "atendido"]
+    id_cita: str = Field("", max_length=40)
+    id_llamada: int | None = None       # llamada hecha desde la web
+    id_pendiente: int | None = None     # gestión pendiente que se está atendiendo
+
+
+@rutas.post("/llamadas/resultado")
+def anotar_resultado(r: Resultado):
+    """Lo que respondió el paciente. "No contestó" deja la gestión pendiente para volver a intentarlo."""
+    id_paciente = _paciente(r.id_paciente)["id_paciente"]
+    propios = []
+    for i in (r.id_llamada, r.id_pendiente):
+        c = almacen.obtener_contacto(i) if i else None
+        if c and c["id_paciente"] != id_paciente:
+            raise HTTPException(422, "El contacto es de otro paciente.")
+        propios.append(c)
+    llamada, pendiente = propios
+    cita = almacen.obtener_cita(r.id_cita) if r.id_cita else None
+    if r.respuesta in ("confirmo", "cancelo", "reprogramo") and not (cita or (pendiente or llamada or {}).get("id_cita")):
+        raise HTTPException(422, "Esa respuesta necesita una cita.")
+    id_cita = cita["id_cita"] if cita and cita["id_paciente"] == id_paciente else (pendiente or llamada or {}).get("id_cita", "")
+    if not llamada:         # marcada desde el teléfono del personal: se registra para que figure en el historial
+        fecha = cita["fecha_cita"] if cita else ""
+        llamada = {"id": almacen.registrar_contacto(id_cita, id_paciente, "llamada", "llamada", fecha, "enviado")}
+    cerrar = [llamada["id"]]
+    if r.respuesta != "sin_respuesta":
+        if pendiente:
+            cerrar.append(pendiente["id"])
+        otros = almacen.pendientes_manuales()
+        if id_cita and not otros.empty:
+            cerrar += otros[(otros["id_cita"] == id_cita) & (otros["tipo"] != "consulta")]["id"].tolist()
+    for i in dict.fromkeys(int(x) for x in cerrar):
+        almacen.registrar_resultado_manual(i, r.respuesta)
+    return {"guardado": True}
+
+
+# ------------------------------------------------------------------ historial de contactos
 @rutas.get("/contactos")
 def contactos():
     def calcular():
         df = almacen.listar_contactos()
         env = df[df["estado"].isin(["enviado", "realizado"])] if not df.empty else df
         resp = env["respuesta"].fillna("") if not env.empty else pd.Series(dtype=str)
-        pend = almacen.pendientes_manuales()
-        if not pend.empty:
-            dest = almacen.destinatarios_activos()
-            pend["telefono"] = [dest.get((i, "telefono"), "") for i in pend["id_paciente"]]
-        return {"kpis": {"realizados": len(env), "con_respuesta": int((resp != "").sum()),
-                         "confirmaron": int((resp == "confirmo").sum()), "cancelaron": int((resp == "cancelo").sum()),
-                         "reprogramaron": int((resp == "reprogramo").sum()),
-                         "pendientes": int((df["estado"] == "pendiente_manual").sum()) if not df.empty else 0},
-                "pendientes": nucleo.registros(pend), "total": len(df), "historial": nucleo.registros(df.head(300))}
+        columnas = ["id", "id_cita", "id_paciente", "canal", "tipo", "fecha_cita", "creado", "enviado_en", "estado",
+                    "respuesta", "error"]
+        return {"kpis": {"realizados": len(env), "confirmaron": int((resp == "confirmo").sum()),
+                         "cancelaron": int((resp == "cancelo").sum()), "reprogramaron": int((resp == "reprogramo").sum())},
+                "total": len(df), "historial": nucleo.registros(df.head(300)[columnas]) if not df.empty else []}
     datos = nucleo.cache.obtener("contactos", calcular, ttl=8)
     return {**datos, "bot_activo": servicio.activo(), "telegram": bool(nucleo.canales()["telegram"])}
 
 
 @rutas.get("/contactos/csv")
 def exportar_contactos():
-    return _csv(almacen.listar_contactos(), "registro_contactos.csv")
-
-
-class Resultado(BaseModel):
-    id: int
-    respuesta: Literal["confirmo", "cancelo", "reprogramo", "sin_respuesta"]
-
-
-@rutas.post("/contactos/resultados")
-def resultados_manuales(resultados: list[Resultado]):
-    for r in resultados[:500]:
-        almacen.registrar_resultado_manual(r.id, r.respuesta)
-    return {"guardados": len(resultados[:500])}
+    df = almacen.listar_contactos()
+    for col in df.select_dtypes(include=["object", "string"]):     # evita fórmulas al abrir en una hoja de cálculo
+        df[col] = df[col].map(lambda v: f"'{v}" if isinstance(v, str) and v[:1] in "=+-@" else v)
+    return Response(df.to_csv(index=False).encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="registro_contactos.csv"'})
 
 
 @rutas.post("/contactos/consultar")
@@ -390,22 +494,15 @@ def consultar_respuestas():
     return {"nuevas": int(sum(nuevas.values())) if nuevas else 0}
 
 
-# ------------------------------------------------------------------ cupos
-def _horas(cfg):
-    return cfg.get("reasignacion", {}).get("horas_limite_confirmacion", 24)
-
-
+# ------------------------------------------------------------------ lista de espera y cupos
 @rutas.get("/cupos")
 def cupos():
     def calcular():
         esp, rea = almacen.listar_espera(), almacen.listar_reasignaciones()
-        n = len(rea)
-        return {"espera": nucleo.registros(esp), "reasignaciones": nucleo.registros(rea.head(300)),
-                "hay_registro": not almacen.listar_contactos().empty,
-                "kpis": {"liberados": n,
-                         "reasignados": int(rea["estado"].isin(["ofrecida", "asignada_manual", "aceptada"]).sum()) if n else 0,
-                         "aceptados": int((rea["estado"] == "aceptada").sum()) if n else 0}}
-    return {**nucleo.cache.obtener("cupos", calcular, ttl=8), "horas": _horas(parametros.cfg_activa()),
+        activa = esp[esp["estado"].isin(["esperando", "ofrecido"])] if not esp.empty else esp
+        return {"espera": nucleo.registros(activa), "reasignaciones": nucleo.registros(rea.head(200)),
+                "libres": _liberables()}
+    return {**nucleo.cache.obtener("cupos", calcular, ttl=10), "horas": _horas(parametros.cfg_activa()),
             "servicios": parametros.servicios()}
 
 
@@ -416,45 +513,28 @@ class Espera(BaseModel):
 
 @rutas.post("/cupos/espera")
 def agregar_espera(e: Espera):
-    return {"id_espera": almacen.agregar_espera(_id(e.id_paciente), e.servicio.strip())}
+    id_paciente = _paciente(e.id_paciente)["id_paciente"]
+    esp = almacen.listar_espera()
+    if not esp.empty and ((esp["id_paciente"] == id_paciente) & (esp["servicio"] == e.servicio.strip())
+                          & (esp["estado"] == "esperando")).any():
+        raise HTTPException(409, "El paciente ya está en la lista de espera para esa especialidad.")
+    return {"id_espera": almacen.agregar_espera(id_paciente, e.servicio.strip())}
 
 
-@rutas.get("/cupos/liberables")
-def liberables(referencia: datetime, fuente: str = ""):
-    ag, cfg, _ = _agenda(fuente)
-    lib = reasignacion.cupos_liberables(ag, _horas(cfg), referencia.replace(tzinfo=None))
-    lib["fecha_cita"] = lib["fecha_cita"].astype(str)
-    return {"cupos": nucleo.registros(lib)}
-
-
-class Reasignar(BaseModel):
-    fuente: str = Field("", max_length=40)
-    referencia: datetime
+@rutas.post("/cupos/espera/{id_espera}/retirar")
+def retirar_espera(id_espera: str):
+    if not almacen.paciente_de_espera(id_espera):
+        raise HTTPException(404, "No figura en la lista de espera.")
+    almacen.actualizar_espera(id_espera, "retirado")
+    return {"retirado": True}
 
 
 @rutas.post("/cupos/reasignar")
-def reasignar(r: Reasignar):
+def reasignar():
     with despacho.OPERACION:
-        ag, cfg, _ = _agenda(r.fuente)
-        _, res = reasignacion.reasignar(ag, nucleo.canales(), _horas(cfg), r.referencia.replace(tzinfo=None),
-                                        parametros.establecimiento())
+        ag, cfg = nucleo.agenda()
+        canales = trabajador.SIN_ENVIOS if trabajador.modo_manual() else nucleo.canales()
+        _, res = reasignacion.reasignar(ag, canales, _horas(cfg), datetime.now(), parametros.establecimiento())
     if not res.empty:
         res["fecha_cita"] = res["fecha_cita"].astype(str)
     return {"resultado": nucleo.registros(res)}
-
-
-@rutas.get("/cupos/simulacion")
-def simulacion(fuente: str = "", n: int = Query(150, ge=0, le=500)):
-    ag, cfg, meta = _agenda(fuente)
-    if ag.empty:
-        return {**meta, "vacia": True}
-
-    def calcular():
-        servicios = ag["servicio"].dropna().unique() if "servicio" in ag else None
-        tabla, res = liberar_y_reasignar(simular_confirmacion(ag), generar_lista_espera(n, servicios))
-        if not tabla.empty:
-            tabla = tabla.head(100).copy()
-            tabla["id_cita"] = tabla["id_cita"].astype(str).str.replace(r"\.0$", "", regex=True)
-        return {"resumen": res, "impacto": resumen_agenda(ag, res, cfg), "detalle": nucleo.registros(tabla)}
-    huella = (meta["fuente"], n, len(ag), float(ag["probabilidad"].sum()), float(ag["costo"].sum()))
-    return {**meta, "vacia": False, **nucleo.cache.obtener(("simulacion", *huella), calcular, ttl=3600, version=0)}

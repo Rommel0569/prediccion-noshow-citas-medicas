@@ -1,66 +1,74 @@
 import { useState } from 'react'
-import { api, invalidar, useApi } from '../api'
-import { Aviso, Boton, Cifras, Contenido, Encabezado, Nota, Seccion, Selector, Tabla, useAccion, useAvisar } from '../ui'
-import { ESTADOS_CITA, num } from '../formato'
+import { useNavigate } from 'react-router-dom'
+import { useApi } from '../api'
+import { Boton, Contenido, Encabezado, Marca, Nota, Riesgo, Selector, Tabla } from '../ui'
+import { BotonLlamar } from '../Llamada'
+import { useCambiarCita } from './acciones'
+import { ESTADOS_CITA, fecha, fechaISO, num } from '../formato'
 
-type Marca = '' | 'si' | 'no'
+type Vista = 'proximas' | 'asistencia' | 'todas'
+const VIGENTES = ['agendada', 'confirmada', 'reprogramacion_solicitada']
 
 export default function Citas() {
-  const q = useApi('/citas', { cada: 15000 })
-  const [marcas, setMarcas] = useState<Record<string, Marca>>({})
+  const q = useApi('/citas', { cada: 12000 })
+  const [vista, setVista] = useState<Vista>('proximas')
   const [buscar, setBuscar] = useState('')
-  const [ocupado, ejecutar] = useAccion()
-  const avisar = useAvisar()
-  const marcados = Object.entries(marcas).filter(([, v]) => v)
-  const guardar = () => ejecutar(async () => {
-    const r = await api('/citas/asistencia', { cuerpo: marcados.map(([id_cita, v]) => ({ id_cita, asistio: v === 'si' })) })
-    avisar(`${r.guardados} resultados guardados.`)
-    setMarcas({})
-    invalidar()
-  })
+  const [ocupado, cambiar] = useCambiarCita()
+  const navegar = useNavigate()
+  const hoy = fechaISO()
   return (
     <>
-      <Encabezado titulo="Citas registradas" descripcion="Citas agendadas en el sistema y registro de la asistencia real" />
+      <Encabezado titulo="Citas" descripcion="Confirme, reprograme o cancele, y registre quién asistió">
+        <Boton tipo="principal" onClick={() => navegar('/nueva-cita')}>Nueva cita</Boton>
+      </Encabezado>
       <Contenido q={q}>{(d) => {
-        if (!d.total) return <Aviso>Todavía no hay citas registradas. Agéndelas desde Programación de citas.</Aviso>
-        const c = d.conteo
+        const grupos: Record<Vista, any[]> = {
+          proximas: d.citas.filter((c: any) => c.fecha_cita >= hoy && VIGENTES.includes(c.estado)),
+          asistencia: d.citas.filter((c: any) => c.fecha_cita <= hoy && ['agendada', 'confirmada'].includes(c.estado)),
+          todas: d.citas,
+        }
         const t = buscar.trim().toLowerCase()
-        const filas = t ? d.citas.filter((f: any) => `${f.id_cita} ${f.id_paciente} ${f.servicio}`.toLowerCase().includes(t)) : d.citas
+        const filas = t ? grupos[vista].filter((c) => `${c.id_paciente} ${c.servicio}`.toLowerCase().includes(t)) : grupos[vista]
         return (
           <>
-            <Cifras items={[
-              { rotulo: 'Citas registradas', valor: num(d.total) },
-              { rotulo: 'Agendadas', valor: num(c.agendada ?? 0) },
-              { rotulo: 'Confirmadas', valor: num(c.confirmada ?? 0) },
-              { rotulo: 'Canceladas o a reprogramar', valor: num((c.cancelada ?? 0) + (c.reprogramacion_solicitada ?? 0)) },
-              { rotulo: 'Inasistencias registradas', valor: num(c.no_asistio ?? 0) },
-            ]} />
-            <Seccion titulo="Registrar asistencia" accion={d.vencidas.length > 0 && (
-              <Boton tipo="principal" ocupado={ocupado} disabled={!marcados.length} onClick={guardar}>Guardar asistencia</Boton>
-            )}>
-              <Tabla alta filas={d.vencidas} clave={(f: any) => f.id_cita} vacio="No hay citas pendientes de registrar." columnas={[
-                { titulo: 'N.° de historia', ver: (f: any) => f.id_paciente },
-                { titulo: 'Fecha de cita', ver: (f: any) => f.fecha_cita },
-                { titulo: 'Especialidad', ver: (f: any) => f.servicio || '—' },
-                { titulo: 'Resultado', ver: (f: any) => (
-                  <Selector<Marca> nombre={`Resultado de la cita ${f.id_cita}`} valor={marcas[f.id_cita] ?? ''}
-                    cambiar={(v) => setMarcas((m) => ({ ...m, [f.id_cita]: v }))}
-                    opciones={[{ valor: '', texto: 'Pendiente' }, { valor: 'si', texto: 'Asistió' }, { valor: 'no', texto: 'No asistió' }]} />
-                ) },
+            <div className="barra-filtros">
+              <Selector<Vista> nombre="Qué citas ver" valor={vista} cambiar={setVista} opciones={[
+                { valor: 'proximas', texto: `Próximas (${num(grupos.proximas.length)})` },
+                { valor: 'asistencia', texto: `Registrar asistencia (${num(grupos.asistencia.length)})` },
+                { valor: 'todas', texto: 'Todas' },
               ]} />
-              <Nota>Cada inasistencia se suma al historial del paciente y el sistema la usa para evaluar sus próximas citas.</Nota>
-            </Seccion>
-            <Seccion titulo="Todas las citas" accion={<input style={{ maxWidth: 280 }} type="search" aria-label="Buscar cita" placeholder="Buscar cita, historia o especialidad" value={buscar} onChange={(e) => setBuscar(e.target.value)} />}>
-              <Tabla alta filas={filas} clave={(f: any) => f.id_cita} vacio="Ninguna cita coincide con la búsqueda." columnas={[
-                { titulo: 'N.° de cita', ver: (f: any) => f.id_cita },
-                { titulo: 'N.° de historia', ver: (f: any) => f.id_paciente },
-                { titulo: 'Fecha de cita', ver: (f: any) => f.fecha_cita },
-                { titulo: 'Especialidad', ver: (f: any) => f.servicio || '—' },
-                { titulo: 'Turno', ver: (f: any) => f.turno || '—' },
-                { titulo: 'Estado', ver: (f: any) => ESTADOS_CITA[f.estado] ?? f.estado },
+              <input type="search" aria-label="Buscar cita" placeholder="Buscar paciente o especialidad" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+            </div>
+            <Tabla alta filas={filas} clave={(c: any) => c.id_cita}
+              vacio={t ? 'Ninguna cita coincide con la búsqueda.' : vista === 'asistencia' ? 'No hay asistencias por registrar.' : 'No hay citas. Use "Nueva cita".'} columnas={[
+                { titulo: 'Paciente', ver: (c: any) => <b>{c.id_paciente}</b> },
+                { titulo: 'Fecha', ver: (c: any) => fecha(c.fecha_cita) },
+                { titulo: 'Especialidad', ver: (c: any) => c.servicio || '—' },
+                { titulo: 'Turno', ver: (c: any) => c.turno || '—' },
+                { titulo: 'Estado', ver: (c: any) => <Marca tono={['confirmada', 'atendida'].includes(c.estado) ? 'bajo' : c.estado === 'no_asistio' ? 'alto' : c.estado === 'reprogramacion_solicitada' ? 'medio' : 'neutro'}>{ESTADOS_CITA[c.estado] ?? c.estado}</Marca> },
+                ...(vista === 'proximas' ? [{ titulo: 'Riesgo de faltar', ver: (c: any) => <Riesgo nivel={c.nivel} valor={c.probabilidad} /> }] : []),
+                { titulo: 'Acciones', acciones: true, ver: (c: any) => {
+                  const vigente = VIGENTES.includes(c.estado)
+                  if (vista === 'asistencia' || (vigente && c.fecha_cita < hoy)) {
+                    return ['agendada', 'confirmada'].includes(c.estado) && (
+                      <>
+                        <Boton chico tipo="principal" disabled={ocupado} onClick={() => cambiar(c, 'atendida')}>Asistió</Boton>
+                        <Boton chico disabled={ocupado} onClick={() => cambiar(c, 'no_asistio')}>No asistió</Boton>
+                      </>
+                    )
+                  }
+                  return vigente && (
+                    <>
+                      {c.con_telefono && <BotonLlamar destino={{ id_paciente: c.id_paciente, id_cita: c.id_cita }} />}
+                      {c.estado !== 'confirmada' && <Boton chico disabled={ocupado} onClick={() => cambiar(c, 'confirmada')}>Confirmar</Boton>}
+                      <Boton chico onClick={() => navegar(`/nueva-cita?paciente=${encodeURIComponent(c.id_paciente)}&reemplaza=${encodeURIComponent(c.id_cita)}`)}>Reprogramar</Boton>
+                      <Boton chico disabled={ocupado} onClick={() => cambiar(c, 'cancelada')}>Cancelar</Boton>
+                    </>
+                  )
+                } },
               ]} />
-              {d.total > d.citas.length && <Nota>Se muestran las {num(d.citas.length)} citas más recientes de {num(d.total)}.</Nota>}
-            </Seccion>
+            {d.total > d.citas.length && <Nota>Se muestran {num(d.citas.length)} de {num(d.total)} citas.</Nota>}
+            {vista === 'asistencia' && <Nota>Cada inasistencia queda en el historial del paciente y se usa para estimar el riesgo de sus próximas citas.</Nota>}
           </>
         )
       }}</Contenido>

@@ -1,12 +1,5 @@
-pandas>=2.2
-numpy>=1.26
-scikit-learn>=1.5
-pyyaml>=6.0
-joblib>=1.4
+# Servidor (lo que instala Render) más lo necesario para entrenar, evaluar y probar el modelo
+-r requirements-nube.txt
 matplotlib>=3.8
 shap>=0.46
-fastapi>=0.115
-uvicorn>=0.30
-requests>=2.31
-segno>=1.6
-psycopg[binary]>=3.1
+httpx>=0.27

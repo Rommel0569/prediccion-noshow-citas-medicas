@@ -3,12 +3,12 @@
 Las credenciales se leen de variables de entorno o de config/canales.local.yaml (fuera del repositorio).
 """
 import os
-from xml.sax.saxutils import escape
 
 import requests
 import yaml
 
 from ..config import RAIZ
+from . import voz
 
 TIEMPO_ESPERA = 15
 
@@ -74,21 +74,26 @@ class Telegram:
 class Twilio:
     nombre = "twilio"
 
-    def __init__(self, sid, token, desde, base="https://api.twilio.com", plantilla_sms=None, url_llamada=None):
+    def __init__(self, sid, token, desde, base="https://api.twilio.com", plantilla_sms=None, url_llamada=None,
+                 url_publica=None):
         self.sid, self.token, self.desde, self.base = sid, token, desde, base.rstrip("/")
-        self.url_llamada = url_llamada          # cuenta de prueba: la llamada solo admite una URL de TwiML ya publicada (TwiML Bin)
+        self.url_llamada = url_llamada          # dirección fija con instrucciones de voz (TwiML) ya publicadas
+        self.url_publica = url_publica          # dirección de esta web: entrega el mensaje de cada llamada en español
         self.plantilla_sms = plantilla_sms      # cuenta de prueba: solo admite plantillas predefinidas (el texto lo fija Twilio)
 
-    def _crear(self, recurso, datos):
+    def _pedir(self, metodo, recurso, datos=None):
         try:
-            r = requests.post(f"{self.base}/2010-04-01/Accounts/{self.sid}/{recurso}.json", data=datos,
-                              auth=(self.sid, self.token), timeout=TIEMPO_ESPERA)
+            r = requests.request(metodo, f"{self.base}/2010-04-01/Accounts/{self.sid}/{recurso}.json", data=datos,
+                                 auth=(self.sid, self.token), timeout=TIEMPO_ESPERA)
             j = r.json()
         except (requests.RequestException, ValueError) as e:
             raise ErrorCanal(f"Twilio: {_sin_secretos(e, self.token, self.sid)}") from None
         if r.status_code >= 300:
             raise ErrorCanal(f"Twilio: {j.get('message', r.status_code)}")
-        return j["sid"]
+        return j
+
+    def _crear(self, recurso, datos):
+        return self._pedir("POST", recurso, datos)["sid"]
 
     @staticmethod
     def _es_restriccion_prueba(e):
@@ -106,17 +111,27 @@ class Twilio:
             return self._crear("Messages", {"To": a, "From": self.desde, "Body": self.plantilla_sms})
 
     def llamar(self, a, texto):
-        """Llamada con un mensaje hablado (sin captura de respuesta). Con `url_llamada` usa esa URL de TwiML."""
+        """Llamada con un mensaje hablado (sin captura de respuesta).
+
+        En orden: la dirección de esta web (mensaje propio, también con cuenta de prueba), una dirección fija
+        (`url_llamada`) o las instrucciones en línea (requieren cuenta de pago)."""
+        datos = {"To": a, "From": self.desde}
+        if self.url_publica:
+            return self._crear("Calls", {**datos, "Url": voz.direccion(self.url_publica, texto, self.token)})
         if self.url_llamada:
-            return self._crear("Calls", {"To": a, "From": self.desde, "Url": self.url_llamada})
-        twiml = f'<Response><Say language="es-MX" voice="alice">{escape(texto)}</Say></Response>'
+            return self._crear("Calls", {**datos, "Url": self.url_llamada})
         try:
-            return self._crear("Calls", {"To": a, "From": self.desde, "Twiml": twiml})
+            return self._crear("Calls", {**datos, "Twiml": voz.twiml(texto)})
         except ErrorCanal as e:
             if self._es_restriccion_prueba(e):
-                raise ErrorCanal("Twilio (cuenta de prueba): no admite mensaje propio en llamadas; configure "
-                                 "url_llamada (ejecute generar_llamada.py y publique docs/llamada.xml) o mejore la cuenta") from None
+                raise ErrorCanal("Twilio (cuenta de prueba): desde este equipo no se puede llamar con mensaje propio. "
+                                 "Use la web publicada o marque desde su teléfono.") from None
             raise
+
+    def estado_llamada(self, sid):
+        """(estado, segundos) de una llamada: queued, ringing, in-progress, completed, busy, no-answer, failed, canceled."""
+        j = self._pedir("GET", f"Calls/{sid}")
+        return j.get("status", ""), int(j.get("duration") or 0)
 
 
 def cargar_canales():
@@ -135,7 +150,8 @@ def cargar_canales():
     return {
         "telegram": Telegram(token, base) if token else None,
         "twilio": Twilio(sid, auth, desde, base_tw, os.getenv("TWILIO_PLANTILLA_SMS") or tw.get("plantilla_sms"),
-                       os.getenv("TWILIO_URL_LLAMADA") or tw.get("url_llamada"))
+                       os.getenv("TWILIO_URL_LLAMADA") or tw.get("url_llamada"),
+                       os.getenv("URL_PUBLICA") or tw.get("url_publica") or os.getenv("RENDER_EXTERNAL_URL"))
         if sid and auth and desde else None,
     }
 

@@ -19,7 +19,7 @@ Tiempo estimado: 15 minutos. Necesita una cuenta de GitHub (ya tiene el reposito
 
 ## 2. Bot de Telegram
 Use un token para la nube. **Un mismo token no puede ser atendido por dos servidores a la vez**: si probó el bot en su PC, deténgalo
-(cierre `bot.py`) o cree otro bot con @BotFather (`/newbot`) para la nube. Si el token se expuso antes, revóquelo con `/revoke`.
+(cierre `iniciar.py` o ábralo con `--sin-bot`) o cree otro bot con @BotFather (`/newbot`) para la nube. Si el token se expuso antes, revóquelo con `/revoke`.
 
 ## 3. Web y bot (Render)
 1. Entre a https://render.com e inicie sesión con GitHub.
@@ -37,14 +37,16 @@ Use un token para la nube. **Un mismo token no puede ser atendido por dos servid
 3. En *Alert contacts*, deje su correo: recibirá un aviso si el servicio se cae.
 
 ## 5. Comprobar
-Abra el enlace, ingrese la contraseña y verifique en la barra lateral: **Canales: Telegram** y **Servicio del bot: activo**
-(puede tardar un minuto). Luego registre un paciente en *Admisión de pacientes*.
+Abra el enlace, ingrese la contraseña y verifique al pie del menú: **Avisos automáticos activos**, **Telegram conectado** y,
+si configuró Twilio, **Llamadas desde la web disponibles** (puede tardar un minuto). Luego registre un paciente en
+*Pacientes* y use **Llamar**.
 
 ## Qué tener en cuenta
 - Los planes gratuitos pueden cambiar sus condiciones y no tienen garantía de disponibilidad. Con el ping cada 5 minutos el servicio se
   mantiene despierto; si se reinicia, el bot vuelve solo y los datos siguen en Neon.
 - El plan gratuito de Render tiene 512 MB de memoria. Por eso en la nube la explicación de cada caso usa un cálculo liviano
   (`NOSHOW_SIN_SHAP=1`) en lugar de SHAP.
-- Twilio (cuenta de prueba) solo envía a números verificados.
+- Twilio (cuenta de prueba) solo envía y llama a números verificados. En las llamadas antepone un aviso en inglés que pide
+  pulsar una tecla; después se oye el mensaje en español, que Twilio pide a la propia web (`/api/voz/...`).
 - Con pacientes reales, los datos quedan en servicios de terceros: se requiere la autorización institucional y la aprobación de un
   comité de ética antes de usarlo fuera de una demostración.
