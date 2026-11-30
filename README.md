@@ -60,8 +60,8 @@ reprogramar, hablar con una persona, baja) y ante urgencias deriva al 106. Los d
 1. **Telegram (gratis):** cree un bot con @BotFather (`/newbot`) y copie el token.
 2. Copie `config/canales.ejemplo.yaml` como `config/canales.local.yaml` y complételo, o use variables de entorno
    (`TELEGRAM_BOT_TOKEN`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`).
-3. Acceso: `acceso_libre` en `config/establecimiento.yaml` abre la web sin contraseña (oculta los teléfonos y limita las
-   llamadas a 15 por hora). Con pacientes reales póngalo en `false` y defina `APP_PASSWORD`.
+3. Acceso: `acceso_libre: true` en `config/establecimiento.yaml` abre la web sin contraseña, solo para demostraciones. Con
+   pacientes reales póngalo en `false` y defina `APP_PASSWORD`.
 
 Despliegue gratuito (Neon, Render y UptimeRobot): [DESPLIEGUE.md](DESPLIEGUE.md).
 
@@ -90,7 +90,7 @@ python -m pruebas.probar_casos          # 11: reglas sobre 100 casos de Arequipa
 python -m pruebas.probar_contacto       # 31: vinculación, envíos, respuestas y cupos
 python -m pruebas.probar_conversacion   # 26: bot
 python -m pruebas.probar_autonomia      # 21: planificador
-python -m pruebas.probar_web            # 43: pantallas (API), llamadas, modo manual y acceso
+python -m pruebas.probar_web            # 42: pantallas (API), llamadas, modo manual y acceso
 ```
 
 ## 6. Aplicarlo en otro establecimiento

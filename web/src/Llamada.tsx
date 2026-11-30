@@ -85,9 +85,8 @@ function Ventana({ destino, cerrar }: { destino: Destino; cerrar: () => void }) 
               <Boton tipo="principal" ocupado={llamando} disabled={!d.twilio || (!!llamada && !estado?.final)} onClick={llamarDesdeLaWeb}>
                 <Phone size={16} />{llamada ? 'Volver a llamar' : 'Llamar desde la web'}
               </Boton>
-              {!d.oculto && <a className="boton boton-secundario" href={`tel:${telefono}`}><Smartphone size={16} />Marcar desde mi teléfono</a>}
+              <a className="boton boton-secundario" href={`tel:${telefono}`}><Smartphone size={16} />Marcar desde mi teléfono</a>
             </div>
-            {d.oculto && <Nota>El número se muestra oculto porque la web está abierta sin contraseña.</Nota>}
             {!d.twilio && <Nota>Las llamadas desde la web no están configuradas. Marque desde su teléfono y anote la respuesta.</Nota>}
             {fallo && <Aviso tono="error">{fallo}</Aviso>}
             {llamada && (

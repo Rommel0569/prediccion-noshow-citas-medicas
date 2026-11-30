@@ -5,6 +5,8 @@ Ejecutar:  python iniciar.py     (local)   ·   python iniciar_nube.py   (despli
 import hashlib
 import hmac
 import logging
+import re
+import sqlite3
 import os
 import time
 from collections import defaultdict, deque
@@ -132,6 +134,28 @@ async def cabeceras(request: Request, seguir):
 async def error_de_canal(_, e):
     return JSONResponse({"detail": str(e)}, status_code=502)     # el texto ya viene sin credenciales
 
+
+def _motivo(error):
+    """Causa de un fallo de la base, sin la cadena de conexión, direcciones ni nombres de usuario."""
+    texto = " ".join(str(error).split())
+    for patron in (r"postgres(?:ql)?://\S+", r"[\w-]+(?:\.[\w-]+)*\.(?:tech|com|net|io|aws)\b", r"\b\d{1,3}(?:\.\d{1,3}){3}\b",
+                   r"\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){3,}"):
+        texto = re.sub(patron, "***", texto)
+    texto = re.sub(r"\b(user|role|database|endpoint)([ =]+)['\"]?[\w-]+['\"]?", r"\1\2***", texto, flags=re.I)
+    return texto[-260:]
+
+
+async def error_de_base(_, e):
+    logging.getLogger("noshow").error("Base de datos: %s: %s", type(e).__name__, _motivo(e))
+    return JSONResponse({"detail": f"No se pudo usar la base de datos: {_motivo(e)}"}, status_code=503)
+
+
+app.add_exception_handler(sqlite3.Error, error_de_base)
+try:
+    import psycopg
+    app.add_exception_handler(psycopg.Error, error_de_base)
+except ImportError:                 # solo hace falta con Postgres
+    pass
 
 app.include_router(publico)
 app.include_router(operacion.rutas, prefix="/api", dependencies=[Depends(requiere_sesion)])
