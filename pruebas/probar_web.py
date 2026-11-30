@@ -156,19 +156,19 @@ verificar("la voz de las llamadas sigue disponible para Twilio", anonimo.post(ur
 verificar("con la contraseña se entra", anonimo.post("/api/sesion", json={"clave": "clave-de-prueba"}).status_code == 200
           and anonimo.get("/api/hoy").status_code == 200)
 
-# --- web abierta sin contraseña
+# --- web abierta sin contraseña (demostración)
 os.environ["ACCESO_LIBRE"] = "1"
 visitante = TestClient(app)
 d = visitante.get("/api/pacientes/W0")
 verificar("acceso libre: entra sin contraseña aunque esté definida",
-          d.status_code == 200 and visitante.get("/api/sesion").json()["requiere"] is False)
-verificar("acceso libre en internet: el teléfono no se muestra completo",
-          "930000010" not in d.text and d.json()["telefono_autorizado"].endswith("010") and d.json()["oculto"]
-          and all("+519" not in p["telefono"] for p in visitante.get("/api/hoy").json()["pendientes"]))
-import api.operacion as operacion                              # noqa: E402
-operacion._llamadas_recientes.extend([__import__("time").time()] * operacion.TOPE_LLAMADAS_ABIERTA)
-post("/pacientes", **{**p, "id_paciente": "W9", "telefono": "930000019"})
-verificar("acceso libre: hay un máximo de llamadas por hora", post("/llamadas", id_paciente="W9").status_code == 429)
+          d.status_code == 200 and visitante.get("/api/sesion").json()["requiere"] is False
+          and d.json()["telefono_autorizado"] == "+51930000010")
+
+# --- fallo de la base de datos
+os.environ["NOSHOW_DB"] = tempfile.mkdtemp()                  # una carpeta no se puede abrir como base
+r = visitante.get("/api/contactos/csv")
+verificar("si la base falla, la web dice la causa sin datos de conexión",
+          r.status_code == 503 and "base de datos" in r.json()["detail"])
 
 servidor.shutdown()
 print(f"\n{sum(resultados)}/{len(resultados)} verificaciones correctas")

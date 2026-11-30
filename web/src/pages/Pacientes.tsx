@@ -96,8 +96,8 @@ export default function Pacientes() {
   const navegar = useNavigate()
 
   const editar = (id: string) => ejecutar(async () => {
-    const { paciente: p, oculto } = await api(`/pacientes/${encodeURIComponent(id)}`)
-    setFormulario({ editando: true, inicial: { ...p, subsidio: !!p.subsidio, hipertension: !!p.hipertension, diabetes: !!p.diabetes, consentimiento: false, telefono: oculto ? '' : p.telefono } })
+    const { paciente: p } = await api(`/pacientes/${encodeURIComponent(id)}`)
+    setFormulario({ editando: true, inicial: { ...p, subsidio: !!p.subsidio, hipertension: !!p.hipertension, diabetes: !!p.diabetes, consentimiento: false } })
   })
   const telegram = (id: string) => ejecutar(async () => {
     const vinculo = await api(`/pacientes/${encodeURIComponent(id)}/enlace`, { metodo: 'POST' })
