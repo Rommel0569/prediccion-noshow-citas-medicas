@@ -1,4 +1,4 @@
-﻿# Plano de despliegue gratuito en Render (web, bot y planificador en un solo proceso). La base de datos está en Neon (Postgres gratis).
+﻿# Plano de despliegue gratuito en Render (web, bot y planificador en un solo proceso). La base de datos está en Supabase (Postgres gratis).
 # Guía paso a paso: DESPLIEGUE.md
 services:
   - type: web
@@ -15,7 +15,7 @@ services:
         value: "1"
       - key: CICLO_SEGUNDOS
         value: "300"
-      - key: DATABASE_URL             # cadena de conexión de Neon
+      - key: DATABASE_URL             # Supabase: dirección del Session pooler
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false

@@ -82,6 +82,7 @@ function Sistema({ conClave, salir }: { conClave: boolean; salir: () => void }) 
                 {estado.manual ? 'Contactos a mano' : automaticos ? 'Avisos automáticos activos' : 'Avisos automáticos detenidos'}</span>
               <span><i className={estado.canales.twilio ? 'punto activo' : 'punto'} />Llamadas desde la web {estado.canales.twilio ? 'disponibles' : 'no configuradas'}</span>
               <span><i className={estado.canales.telegram ? 'punto activo' : 'punto'} />Telegram {estado.canales.telegram ? 'conectado' : 'no configurado'}</span>
+              {estado.base_temporal && <span>Demostración: los datos se borran si el servidor se reinicia.</span>}
             </>
           ) : <span>Conectando…</span>}
           {conClave && <button type="button" onClick={salir}><LogOut size={15} /> Cerrar sesión</button>}
