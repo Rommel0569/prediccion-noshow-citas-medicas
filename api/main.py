@@ -19,7 +19,7 @@ from noshow.config import RAIZ
 from noshow.contacto import voz
 from noshow.contacto.canales import ErrorCanal
 
-from . import nucleo, operacion
+from . import acceso, nucleo, operacion
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 DIST = RAIZ / "web" / "dist"
@@ -27,17 +27,13 @@ COOKIE, DURACION = "sesion", 12 * 3600
 
 
 # ------------------------------------------------------------------ acceso
-def _clave():
-    return os.getenv("APP_PASSWORD") or ""
-
-
 def _firma(vence):
-    llave = hashlib.sha256(b"sesion:" + _clave().encode()).digest()     # cambiar la contraseña cierra las sesiones
+    llave = hashlib.sha256(b"sesion:" + acceso.clave().encode()).digest()     # cambiar la contraseña cierra las sesiones
     return hmac.new(llave, str(vence).encode(), hashlib.sha256).hexdigest()
 
 
 def autenticado(request: Request):
-    if not _clave():
+    if not acceso.clave():
         return True
     vence, _, firma = request.cookies.get(COOKIE, "").partition(".")
     return vence.isdigit() and int(vence) > time.time() and hmac.compare_digest(firma, _firma(vence))
@@ -66,7 +62,7 @@ def salud():
 
 @publico.get("/sesion")
 def ver_sesion(request: Request):
-    return {"requiere": bool(_clave()), "autenticado": autenticado(request)}
+    return {"requiere": bool(acceso.clave()), "autenticado": autenticado(request)}
 
 
 @publico.post("/sesion")
@@ -79,7 +75,7 @@ def iniciar_sesion(datos: Acceso, request: Request, response: Response):
         _todos.popleft()
     if len(cola) >= 10 or len(_todos) >= 200:       # el segundo tope vale aunque se falsifique la dirección
         raise HTTPException(429, "Demasiados intentos. Espere unos minutos.")
-    if not hmac.compare_digest(datos.clave.encode(), _clave().encode()):
+    if not hmac.compare_digest(datos.clave.encode(), acceso.clave().encode()):
         cola.append(time.time())
         _todos.append(time.time())
         time.sleep(0.5)
