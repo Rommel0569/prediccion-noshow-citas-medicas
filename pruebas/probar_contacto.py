@@ -72,7 +72,7 @@ def contacto(chat, telefono, user_id=None):
 
 
 # 1. Admisión: el paciente se registra primero y luego vincula su Telegram con el código
-almacen.registrar_paciente("P1", 40, "", 0, 0, 0, "+51930693548", 1)
+almacen.registrar_paciente("P1", 40, "", 0, 0, 0, "+51900000555", 1)
 almacen.registrar_paciente("P2", 30, "", 0, 0, 0, "+51 911 111 111", 1)
 cod1, cod2 = almacen.crear_vinculo("P1"), almacen.crear_vinculo("P2")
 escribir(555, f"/start {cod1}"); escribir(556, f"/start {cod2}"); escribir(777, "/start codigo-falso")
@@ -85,7 +85,7 @@ verificar("sin verificar no se envían avisos", despacho.plan(pd.DataFrame([{
     "id_cita": "100", "id_paciente": "P1", "fecha_cita": pd.Timestamp("2026-11-11"), "nivel": "alto", "canal_accion": "whatsapp"}]),
     canales, pd.Timestamp("2026-11-10"))["estado"].iloc[0] == "Sin destino")
 
-contacto(555, "51930693548")                        # P1 comparte su número real: coincide (sin prefijo + ni espacios)
+contacto(555, "51900000555")                        # P1 comparte su número real: coincide (sin prefijo + ni espacios)
 contacto(556, "51999999999", user_id=999)           # P2 intenta compartir el contacto de otra persona
 contacto(556, "51999999999")                        # P2 comparte un número distinto al registrado
 r = respuestas.procesar(tg)
