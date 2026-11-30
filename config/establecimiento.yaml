@@ -4,6 +4,10 @@
 # false: pide la contraseña de APP_PASSWORD. Con pacientes reales debe estar en false.
 acceso_libre: true
 
+# Base de datos en Render. true: base propia del servidor, gratis y sin cuotas, para demostraciones (se borra al reiniciar o
+# volver a publicar). false: usa la base Postgres de DATABASE_URL, que conserva los datos.
+base_temporal: true
+
 nombre: "Consulta externa"
 horario: "Lunes a viernes de 7:30 a 18:00"
 direccion: ""          # Ej.: "Av. Ejemplo 123, Distrito, Arequipa"

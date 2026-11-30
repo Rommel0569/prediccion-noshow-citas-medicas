@@ -1,11 +1,13 @@
 ﻿"""Registro persistente de destinatarios, pacientes, citas, contactos, lista de espera y reasignaciones.
 
-Dos modos, según el entorno:
+Dos modos, según el entorno (en Render, `base_temporal: true` en config/establecimiento.yaml usa SQLite aunque exista
+DATABASE_URL, para demostraciones sin base externa: los datos se borran al reiniciar el servidor):
   - Local: SQLite en datos/operacion.db (o la ruta de NOSHOW_DB). Es el modo por defecto.
-  - Nube: Postgres, si existe la variable DATABASE_URL (por ejemplo la cadena de conexión de Neon). Así la web y el servicio
+  - Nube: Postgres, si existe la variable DATABASE_URL (por ejemplo la cadena de conexión de Supabase). Así la web y el servicio
     del bot, que corren por separado, comparten los datos aunque el servidor se reinicie o se duerma.
 Solo guarda identificadores anonimizados y el dato de contacto autorizado por el paciente; nunca nombres.
 """
+import functools
 import os
 import re
 import secrets
@@ -16,6 +18,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
+import yaml
 
 from ..config import RAIZ
 
@@ -54,6 +57,7 @@ _ESQUEMA_LISTO = set()
 _LIBRES = []                    # conexiones Postgres inactivas, compartidas entre hilos
 _CANDADO = threading.Lock()
 MAX_LIBRES = 4
+_CUPO = threading.BoundedSemaphore(8)      # conexiones simultáneas: los planes gratuitos admiten pocas
 LATIDO_BOT = "bot_latido"       # se escribe cada pocos segundos: no cuenta como cambio de datos
 _VERSION = 0
 
@@ -63,8 +67,25 @@ def version():
     return _VERSION
 
 
+@functools.lru_cache(maxsize=1)
+def _temporal_en_archivo():
+    try:
+        cfg = yaml.safe_load((RAIZ / "config" / "establecimiento.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    return cfg.get("base_temporal") is True
+
+
+def base_temporal():
+    """En el despliegue (Render define RENDER): usar la base propia del servidor. BASE_TEMPORAL=1/0 manda sobre el archivo."""
+    valor = os.getenv("BASE_TEMPORAL")
+    if valor:
+        return valor == "1"
+    return bool(os.getenv("RENDER")) and _temporal_en_archivo()
+
+
 def usa_postgres():
-    return bool(os.getenv("DATABASE_URL"))
+    return bool(os.getenv("DATABASE_URL")) and not base_temporal()
 
 
 def ruta_db():
@@ -83,6 +104,7 @@ def _sqlite():
     con = sqlite3.connect(ruta, timeout=15)
     con.row_factory = sqlite3.Row
     if nueva:                               # el esquema se revisa una vez por proceso, no en cada consulta
+        con.execute("PRAGMA journal_mode=WAL")     # la web, el bot y el planificador leen mientras otro escribe
         con.executescript(ESQUEMA)
         columnas = {f["name"] for f in con.execute("PRAGMA table_info(destinatarios)").fetchall()}
         if "verificado" not in columnas:    # migración de bases creadas antes de la verificación de teléfono
@@ -102,6 +124,10 @@ def _conectar_postgres():
         for sentencia in ESQUEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY").split(";"):
             if sentencia.strip():
                 con.execute(sentencia)
+        # Algunos servicios (p. ej. Supabase) publican las tablas en una API propia: con seguridad por fila y sin
+        # políticas nadie las lee por ahí; la aplicación, dueña de las tablas, no se ve afectada
+        for tabla in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", ESQUEMA):
+            con.execute(f"ALTER TABLE {tabla} ENABLE ROW LEVEL SECURITY")
         _ESQUEMA_LISTO.add(url)
     return con
 
@@ -109,6 +135,12 @@ def _conectar_postgres():
 @contextmanager
 def _postgres():
     """Presta una conexión ya abierta (abrir una por consulta o por hilo es lento en la nube)."""
+    with _CUPO, _prestada() as con:
+        yield con
+
+
+@contextmanager
+def _prestada():
     with _CANDADO:
         con = _LIBRES.pop() if _LIBRES else None
     if con is None or con.closed:

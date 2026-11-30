@@ -63,7 +63,7 @@ reprogramar, hablar con una persona, baja) y ante urgencias deriva al 106. Los d
 3. Acceso: `acceso_libre: true` en `config/establecimiento.yaml` abre la web sin contraseña, solo para demostraciones. Con
    pacientes reales póngalo en `false` y defina `APP_PASSWORD`.
 
-Despliegue gratuito (Neon, Render y UptimeRobot): [DESPLIEGUE.md](DESPLIEGUE.md).
+Despliegue gratuito (Render y UptimeRobot; la base externa es opcional): [DESPLIEGUE.md](DESPLIEGUE.md).
 
 ## 4. Estructura
 
