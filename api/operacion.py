@@ -1,5 +1,6 @@
 """Rutas del personal de admisión y citas: pendientes del día, pacientes, citas, llamadas y lista de espera."""
-from collections import Counter
+import time
+from collections import Counter, deque
 from datetime import date, datetime, timedelta
 from typing import Literal
 
@@ -13,12 +14,14 @@ from noshow.contacto.canales import ErrorCanal
 from noshow.recomendacion import recomendar
 from noshow.variables import agregar_historial
 
-from . import nucleo
+from . import acceso, nucleo
 
 rutas = APIRouter()
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 DIAS_PROXIMOS = 7
 ESPERA_ENTRE_LLAMADAS = 60      # segundos: evita llamar dos veces al mismo paciente por un doble clic
+TOPE_LLAMADAS_ABIERTA = 15      # por hora, cuando la web está abierta sin contraseña en internet
+_llamadas_recientes = deque()
 
 
 def _id(texto):
@@ -123,7 +126,7 @@ def hoy():
             pendientes.append({
                 "id": int(p["id"]), "tipo": p["tipo"], "id_paciente": p["id_paciente"], "id_cita": p["id_cita"],
                 "fecha_cita": p["fecha_cita"], "motivo": p["referencia"] if isinstance(p["referencia"], str) else "",
-                "mensaje": guion, "telefono": dest.get((p["id_paciente"], "telefono"), ""),
+                "mensaje": guion, "telefono": acceso.telefono_visible(dest.get((p["id_paciente"], "telefono"), "")),
                 "intentos": sin_respuesta.get(p["id_cita"], 0),
                 "nivel": evaluadas.get(p["id_cita"], {}).get("nivel"),
                 "probabilidad": evaluadas.get(p["id_cita"], {}).get("probabilidad")})
@@ -199,8 +202,10 @@ def ver_paciente(id_paciente: str):
     citas = almacen.citas_de_paciente(p["id_paciente"], desde=date.today())
     pasadas = [c for c in almacen.citas_de_paciente(p["id_paciente"], solo_vigentes=False)
                if c["estado"] in ("atendida", "no_asistio")]
-    return {"paciente": {k: p[k] for k in ("id_paciente", "edad", "zona", "subsidio", "hipertension", "diabetes", "telefono")},
-            "telefono_autorizado": dest.get((p["id_paciente"], "telefono"), ""),
+    return {"paciente": {**{k: p[k] for k in ("id_paciente", "edad", "zona", "subsidio", "hipertension", "diabetes")},
+                         "telefono": acceso.telefono_visible(p["telefono"])},
+            "telefono_autorizado": acceso.telefono_visible(dest.get((p["id_paciente"], "telefono"), "")),
+            "oculto": acceso.abierta_en_internet(),
             "telegram_verificado": (p["id_paciente"], "telegram") in dest,
             "citas": [{**{k: c[k] for k in ("id_cita", "fecha_cita", "servicio", "turno", "estado")},
                        "guion": mensajes.llamada(c["fecha_cita"], c["servicio"], nombre)} for c in citas],
@@ -398,6 +403,12 @@ def llamar(p: Llamada):
         fecha = cita["fecha_cita"] if cita else ""
         texto = mensajes.llamada(fecha, cita["servicio"], nombre) if cita else mensajes.llamada_general(nombre)
         base = (cita["id_cita"] if cita else "", id_paciente, "llamada", "llamada", fecha)
+        if acceso.abierta_en_internet():
+            while _llamadas_recientes and _llamadas_recientes[0] < time.time() - 3600:
+                _llamadas_recientes.popleft()
+            if len(_llamadas_recientes) >= TOPE_LLAMADAS_ABIERTA:
+                raise HTTPException(429, "Se alcanzó el máximo de llamadas por hora de la web abierta.")
+            _llamadas_recientes.append(time.time())
         try:
             referencia = tw.llamar(telefono, texto)
         except ErrorCanal as e:

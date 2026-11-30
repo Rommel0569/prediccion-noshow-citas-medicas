@@ -14,7 +14,7 @@ BASE = f"http://127.0.0.1:{servidor.server_port}"
 # estas variables mandan sobre config/canales.local.yaml: nada sale a los servicios reales
 os.environ.update(NOSHOW_DB=os.path.join(tempfile.mkdtemp(), "web.db"), TELEGRAM_BOT_TOKEN="TOKEN", TELEGRAM_API_BASE=BASE,
                   TWILIO_ACCOUNT_SID="AC1", TWILIO_AUTH_TOKEN="tok", TWILIO_FROM="+15005550006", TWILIO_API_BASE=BASE,
-                  URL_PUBLICA="https://web.ejemplo", APP_PASSWORD="", TWILIO_URL_LLAMADA="", TWILIO_PLANTILLA_SMS="")
+                  URL_PUBLICA="https://web.ejemplo", APP_PASSWORD="", ACCESO_LIBRE="0", TWILIO_URL_LLAMADA="", TWILIO_PLANTILLA_SMS="")
 os.environ.pop("DATABASE_URL", None)
 
 from fastapi.testclient import TestClient                      # noqa: E402
@@ -155,6 +155,20 @@ verificar("sin sesión no se ven datos ni se llama",
 verificar("la voz de las llamadas sigue disponible para Twilio", anonimo.post(urlsplit(url).path).status_code == 200)
 verificar("con la contraseña se entra", anonimo.post("/api/sesion", json={"clave": "clave-de-prueba"}).status_code == 200
           and anonimo.get("/api/hoy").status_code == 200)
+
+# --- web abierta sin contraseña
+os.environ["ACCESO_LIBRE"] = "1"
+visitante = TestClient(app)
+d = visitante.get("/api/pacientes/W0")
+verificar("acceso libre: entra sin contraseña aunque esté definida",
+          d.status_code == 200 and visitante.get("/api/sesion").json()["requiere"] is False)
+verificar("acceso libre en internet: el teléfono no se muestra completo",
+          "930000010" not in d.text and d.json()["telefono_autorizado"].endswith("010") and d.json()["oculto"]
+          and all("+519" not in p["telefono"] for p in visitante.get("/api/hoy").json()["pendientes"]))
+import api.operacion as operacion                              # noqa: E402
+operacion._llamadas_recientes.extend([__import__("time").time()] * operacion.TOPE_LLAMADAS_ABIERTA)
+post("/pacientes", **{**p, "id_paciente": "W9", "telefono": "930000019"})
+verificar("acceso libre: hay un máximo de llamadas por hora", post("/llamadas", id_paciente="W9").status_code == 429)
 
 servidor.shutdown()
 print(f"\n{sum(resultados)}/{len(resultados)} verificaciones correctas")

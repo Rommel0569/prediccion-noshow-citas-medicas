@@ -1,5 +1,9 @@
 # Información que el bot puede dar a los pacientes. Complete con los datos reales del establecimiento.
 # Lo que quede vacío se responde con "comuníquese con admisión".
+# Acceso a la web. true: abre sin contraseña para cualquiera que tenga el enlace (se ocultan los teléfonos y se limitan
+# las llamadas). false: pide la contraseña de APP_PASSWORD. Con pacientes reales debe estar en false.
+acceso_libre: true
+
 nombre: "Consulta externa"
 horario: "Lunes a viernes de 7:30 a 18:00"
 direccion: ""          # Ej.: "Av. Ejemplo 123, Distrito, Arequipa"
