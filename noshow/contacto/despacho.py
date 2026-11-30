@@ -1,6 +1,7 @@
 ﻿"""Plan y ejecución del contacto: convierte la agenda priorizada en envíos, llamadas y registro, según el canal
 verificado de cada paciente (Telegram, SMS o llamada de Twilio, o el personal)."""
 import re
+import threading
 from collections import Counter
 
 import pandas as pd
@@ -14,6 +15,7 @@ ETIQUETA_TIPO = {"confirmacion": "Confirmación", "recordatorio": "Recordatorio"
                  "consulta": "Consulta del paciente"}
 COLUMNAS = ["id_cita", "id_paciente", "tipo", "destino", "estado", "fecha_cita", "servicio", "dias", "nivel"]
 _USUARIO_BOT = {}
+OPERACION = threading.RLock()   # el planificador y la web comparten proceso: nunca contactan a la vez (evita duplicados)
 
 
 def limpiar_id(x):
@@ -79,9 +81,10 @@ def plan_escalamiento(canales, ahora, horas=24):
         return pd.DataFrame(columns=COLUMNAS)
     existentes, dest = almacen.contactos_existentes(), almacen.destinatarios_activos()
     sel = cont[(cont["tipo"] == "confirmacion") & (cont["estado"] == "enviado") & cont["respuesta"].isna()]
+    citas = almacen.citas_por_id() if len(sel) else {}
     filas = []
     for r in sel.to_dict("records"):
-        cita = almacen.obtener_cita(r["id_cita"])
+        cita = citas.get(r["id_cita"])
         if (cita and cita["estado"] != "agendada") or (r["id_cita"], "llamada") in existentes or not r["fecha_cita"]:
             continue
         faltan = (pd.Timestamp(r["fecha_cita"]) + pd.Timedelta(hours=8) - pd.Timestamp(ahora)).total_seconds() / 3600

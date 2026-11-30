@@ -7,7 +7,7 @@ services:
     plan: free
     buildCommand: pip install -r requirements-nube.txt
     startCommand: python iniciar_nube.py
-    healthCheckPath: /_stcore/health
+    healthCheckPath: /api/salud
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7

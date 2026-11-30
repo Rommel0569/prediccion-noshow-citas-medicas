@@ -19,14 +19,14 @@ def cupos_liberables(agenda, horas_limite, referencia):
     for r in agenda.to_dict("records"):
         info[limpiar_id(r["id_cita"])] = (pd.Timestamp(r["fecha_cita"]).date(), r.get("servicio") or "",
                                           bool(r.get("prioridad_llamada")) or r.get("nivel") == "alto")
-    respuestas = {}
+    respuestas, citas = {}, almacen.citas_por_id()
     if not contactos.empty:
         ok = contactos[contactos["estado"].isin(["enviado", "pendiente_manual", "realizado"]) & (contactos["id_cita"] != "")]
         respuestas = {k: set(s.dropna()) for k, s in ok.groupby("id_cita")["respuesta"]}
-        for id_cita, c in ((i, almacen.obtener_cita(i)) for i in respuestas if i not in info):
+        for id_cita, c in ((i, citas.get(i)) for i in respuestas if i not in info):
             if c:
                 info[id_cita] = (datetime.fromisoformat(c["fecha_cita"]).date(), c["servicio"] or "", False)
-    for c in almacen.listar_citas().to_dict("records"):          # cancelaciones hechas por el bot sin contacto previo
+    for c in citas.values():                                     # cancelaciones hechas por el bot sin contacto previo
         if c["estado"] in ("cancelada", "reprogramacion_solicitada"):
             info.setdefault(c["id_cita"], (datetime.fromisoformat(c["fecha_cita"]).date(), c["servicio"] or "", False))
             respuestas.setdefault(c["id_cita"], set()).add("cancelo" if c["estado"] == "cancelada" else "reprogramo")
@@ -35,7 +35,7 @@ def cupos_liberables(agenda, horas_limite, referencia):
         if id_cita not in info:
             continue
         fecha, servicio, priorizada = info[id_cita]
-        registrada = almacen.obtener_cita(id_cita)
+        registrada = citas.get(id_cita)
         servicio = (registrada or {}).get("servicio") or servicio          # la especialidad tal como se registró
         if resp & {"cancelo", "reprogramo"}:
             motivo = "Cancelada o reprogramada por el paciente"

@@ -1,14 +1,14 @@
 # Despliegue gratuito: que la web abra desde un enlace y no se duerma
 
-Tres servicios gratuitos, sin instalar nada en su PC y sin compilar:
+Tres servicios gratuitos, sin instalar nada en su PC (la interfaz React ya va compilada en `web/dist`):
 
 | Servicio | Para qué | Costo |
 |---|---|---|
 | **Neon** | Base de datos Postgres en la nube (los datos sobreviven a los reinicios) | Gratis |
-| **Render** | Corre la web y el bot (procesos separados dentro del mismo servicio) | Gratis |
+| **Render** | Corre la web, el bot y el planificador en un solo proceso | Gratis |
 | **UptimeRobot** | Hace ping cada 5 minutos para que Render no duerma el servicio y envía un correo si se cae | Gratis |
 
-> Vercel no sirve para este proyecto: ejecuta funciones que viven segundos, y la web (Streamlit) y el bot necesitan un servidor encendido.
+> Vercel no sirve para este proyecto: ejecuta funciones que viven segundos, y la web y el bot necesitan un servidor encendido.
 
 Tiempo estimado: 15 minutos. Necesita una cuenta de GitHub (ya tiene el repositorio) y un correo.
 
@@ -33,7 +33,7 @@ Use un token para la nube. **Un mismo token no puede ser atendido por dos servid
 
 ## 4. Que no se duerma (UptimeRobot)
 1. Entre a https://uptimerobot.com y cree una cuenta.
-2. *Add new monitor* → tipo **HTTP(s)** → URL: `https://<su-app>.onrender.com/_stcore/health` → intervalo **5 minutos**.
+2. *Add new monitor* → tipo **HTTP(s)** → URL: `https://<su-app>.onrender.com/api/salud` → intervalo **5 minutos**.
 3. En *Alert contacts*, deje su correo: recibirá un aviso si el servicio se cae.
 
 ## 5. Comprobar

@@ -16,6 +16,11 @@ LIMITE_POR_CICLO = 200
 
 
 def ciclo(canales, sistema, ahora=None, limite=LIMITE_POR_CICLO):
+    with despacho.OPERACION:
+        return _ciclo(canales, sistema, ahora, limite)
+
+
+def _ciclo(canales, sistema, ahora, limite):
     ahora = ahora or datetime.now()
     cfg, nombre = parametros.cfg_activa(), parametros.establecimiento()
     horas = cfg.get("reasignacion", {}).get("horas_limite_confirmacion", 24)
