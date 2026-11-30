@@ -160,6 +160,26 @@ try:
 except ImportError:                 # solo hace falta con Postgres
     pass
 
+def _probar_base_externa():
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        return {"configurada": False, "conecta": False, "detalle": "No hay DATABASE_URL."}
+    servicio = next((s for s in ("supabase", "neon") if s in url), "otro")
+    try:
+        import psycopg
+        with psycopg.connect(url, connect_timeout=15, prepare_threshold=None) as con:
+            con.execute("SELECT 1")
+    except Exception as e:
+        return {"configurada": True, "servicio": servicio, "conecta": False, "detalle": _motivo(e)}
+    return {"configurada": True, "servicio": servicio, "conecta": True, "detalle": ""}
+
+
+@app.get("/api/base-externa", dependencies=[Depends(requiere_sesion)])
+def base_externa():
+    """¿Conecta DATABASE_URL? Sirve para comprobarla antes de usarla (como mucho un intento cada dos minutos)."""
+    return nucleo.cache.obtener("base-externa", _probar_base_externa, ttl=120, version=0)
+
+
 app.include_router(publico)
 app.include_router(operacion.rutas, prefix="/api", dependencies=[Depends(requiere_sesion)])
 
