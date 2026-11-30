@@ -142,7 +142,10 @@ def _motivo(error):
                    r"\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){3,}"):
         texto = re.sub(patron, "***", texto)
     texto = re.sub(r"\b(user|role|database|endpoint)([ =]+)['\"]?[\w-]+['\"]?", r"\1\2***", texto, flags=re.I)
-    return texto[-260:]
+    # con varios intentos de conexión (uno por dirección), lo útil es lo que respondió el servidor, no las rutas sin red
+    intentos = re.split(r" - host: ", texto)
+    utiles = [re.sub(r"^.*?failed: ", "", i) for i in intentos if "Network is unreachable" not in i and "failures were" not in i]
+    return " | ".join(dict.fromkeys(utiles or [texto]))[:600]
 
 
 async def error_de_base(_, e):
