@@ -13,7 +13,7 @@ export const TIPOS: Record<string, string> = {
   consulta: 'Pide hablar con una persona',
 }
 export const CANALES: Record<string, string> = {
-  telegram: 'Telegram', sms: 'SMS', llamada: 'Llamada', visita: 'Visita', personal: 'Personal',
+  telegram: 'Telegram', sms: 'SMS', llamada: 'Llamada', visita: 'Visita', personal: 'Personal', confirmacion: 'Por definir', recordatorio: 'Por definir',
 }
 export const ESTADOS_CONTACTO: Record<string, string> = {
   enviado: 'Enviado', realizado: 'Atendido', pendiente_manual: 'Pendiente', error: 'Falló',
