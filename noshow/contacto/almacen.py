@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS reasignaciones(
   id INTEGER PRIMARY KEY AUTOINCREMENT, id_cita TEXT, fecha_cita TEXT, servicio TEXT, motivo TEXT, id_espera TEXT,
   creado TEXT, estado TEXT);
 CREATE TABLE IF NOT EXISTS sistema(clave TEXT PRIMARY KEY, valor TEXT);
+CREATE TABLE IF NOT EXISTS predicciones(
+  id_cita TEXT PRIMARY KEY, probabilidad REAL NOT NULL, nivel TEXT NOT NULL, modelo TEXT, creado TEXT);
 CREATE INDEX IF NOT EXISTS idx_contactos_cita ON contactos(id_cita);
 CREATE INDEX IF NOT EXISTS idx_citas_paciente ON citas(id_paciente);
 """
@@ -482,6 +484,33 @@ def actualizar_estado_cita(id_cita, estado):
 def registrar_asistencia(id_cita, asistio):
     """Resultado real de la cita: alimenta el historial de inasistencias previas del paciente."""
     actualizar_estado_cita(id_cita, "atendida" if asistio else "no_asistio")
+
+
+# ------------------------------------------------------------------ predicciones y seguimiento del modelo
+def guardar_prediccion(id_cita, probabilidad, nivel, modelo):
+    """Conserva la primera predicción de cada cita: es la que luego se compara con lo que ocurrió."""
+    _ejecutar("INSERT INTO predicciones(id_cita,probabilidad,nivel,modelo,creado) VALUES(?,?,?,?,?) "
+              "ON CONFLICT(id_cita) DO NOTHING", (str(id_cita), float(probabilidad), str(nivel), modelo, ahora()))
+
+
+def citas_con_prediccion():
+    return {r["id_cita"] for r in _consultar("SELECT id_cita FROM predicciones")}
+
+
+def predicciones_y_resultado():
+    """Cada predicción guardada junto con el estado actual de su cita."""
+    return _df("SELECT p.id_cita, p.probabilidad, p.nivel, p.modelo, c.estado, c.fecha_cita "
+               "FROM predicciones p JOIN citas c ON c.id_cita=p.id_cita")
+
+
+def historial_de_asistencia():
+    """Citas con resultado conocido y los datos del paciente: lo que se necesita para recalibrar o reentrenar."""
+    return _df("""SELECT c.id_cita, c.id_paciente, c.fecha_registro, c.fecha_cita, p.edad, p.zona, p.subsidio, p.hipertension,
+                  p.diabetes, c.servicio, c.turno, c.estado,
+                  CASE WHEN EXISTS(SELECT 1 FROM contactos k WHERE k.id_cita=c.id_cita AND k.tipo<>'consulta'
+                                   AND k.estado IN ('enviado','realizado')) THEN 1 ELSE 0 END AS recordatorio
+                  FROM citas c JOIN pacientes p ON p.id_paciente=c.id_paciente
+                  WHERE c.estado IN ('atendida','no_asistio') ORDER BY c.fecha_cita, c.creado""")
 
 
 # ------------------------------------------------------------------ estado de la conversación

@@ -163,6 +163,25 @@ code { font-family: Consolas, ui-monospace, monospace; font-size: .85rem; }
 .acceso h1 { font-size: 1.35rem; }
 .acceso p { color: var(--suave); font-size: .9rem; }
 
+/* ---------------- gráficos */
+.grafico { margin: 0; min-width: 0; }
+.grafico figcaption { font-weight: 600; font-size: .92rem; margin-bottom: 10px; }
+.grafico svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+.grafico svg text { font-size: 11px; fill: var(--suave); }
+.grafico .guia { stroke: #e6ebf0; stroke-width: 1; }
+.grafico .cursor { stroke: #8a97a3; stroke-width: 1; }
+.leyenda { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: .82rem; }
+.leyenda li { display: flex; align-items: center; gap: 6px; }
+.leyenda i { width: 18px; border-top: 3px solid; }
+.leyenda b { font-variant-numeric: tabular-nums; }
+.lectura { color: var(--suave); font-size: .78rem; margin-top: 4px; }
+.barras { display: flex; flex-direction: column; gap: 10px; }
+.barras .grupo { display: grid; grid-template-columns: minmax(110px, 30%) 1fr; gap: 10px; align-items: center; font-size: .85rem; }
+.barras .grupo > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.barra { display: flex; align-items: center; gap: 8px; }
+.barra i { display: block; height: 14px; min-width: 2px; border-radius: 0 4px 4px 0; }
+.barra em { font-style: normal; font-size: .8rem; font-variant-numeric: tabular-nums; }
+
 @media (max-width: 1000px) { .dos-columnas { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) {
   .marco { display: block; }

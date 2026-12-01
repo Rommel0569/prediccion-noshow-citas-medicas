@@ -28,6 +28,39 @@ servicios:             # especialidades disponibles al agendar una cita
   - Neumología
   - Psiquiatría
 
+# Distritos de residencia que ofrece el registro de pacientes (los 29 de la provincia de Arequipa). El modelo base se
+# entrenó con barrios de otra ciudad: hasta reentrenar con historial local, todos reciben la tasa promedio de zona.
+distritos:
+  - Alto Selva Alegre
+  - Arequipa (Cercado)
+  - Cayma
+  - Cerro Colorado
+  - Characato
+  - Chiguata
+  - Jacobo Hunter
+  - José Luis Bustamante y Rivero
+  - La Joya
+  - Mariano Melgar
+  - Miraflores
+  - Mollebaya
+  - Paucarpata
+  - Pocsi
+  - Polobaya
+  - Quequeña
+  - Sabandía
+  - Sachaca
+  - San Juan de Siguas
+  - San Juan de Tarucani
+  - Santa Isabel de Siguas
+  - Santa Rita de Siguas
+  - Socabaya
+  - Tiabaya
+  - Uchumayo
+  - Vítor
+  - Yanahuara
+  - Yarabamba
+  - Yura
+
 # Voz del mensaje de las llamadas (Amazon Polly en Twilio). Otras: Polly.Andres-Neural (México, hombre), Polly.Lupe (EE. UU.)
 llamada:
   voz: "Polly.Mia"

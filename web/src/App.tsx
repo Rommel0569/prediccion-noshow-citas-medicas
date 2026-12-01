@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentType, type FormEvent } from 'react'
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import {
-  ArrowLeftRight, CalendarCheck, CalendarPlus, LogOut, Menu, MessagesSquare, NotebookText, Users, X, type LucideIcon,
+  ArrowLeftRight, CalendarCheck, CalendarPlus, ChartLine, LogOut, Menu, MessagesSquare, NotebookText, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { api, invalidar, SESION_VENCIDA, useApi } from './api'
 import { Aviso, Boton, Campo, Emergentes } from './ui'
@@ -12,6 +12,7 @@ import NuevaCita from './pages/NuevaCita'
 import Citas from './pages/Citas'
 import Espera from './pages/Espera'
 import Contactos from './pages/Contactos'
+import Modelo from './pages/Modelo'
 
 // Una pantalla por tarea del personal de admisión y citas, en el orden en que se usan.
 const PAGINAS: { ruta: string; titulo: string; icono: LucideIcon; vista: ComponentType }[] = [
@@ -21,6 +22,7 @@ const PAGINAS: { ruta: string; titulo: string; icono: LucideIcon; vista: Compone
   { ruta: '/citas', titulo: 'Citas', icono: NotebookText, vista: Citas },
   { ruta: '/espera', titulo: 'Lista de espera', icono: ArrowLeftRight, vista: Espera },
   { ruta: '/contactos', titulo: 'Contactos realizados', icono: MessagesSquare, vista: Contactos },
+  { ruta: '/modelo', titulo: 'El modelo', icono: ChartLine, vista: Modelo },
 ]
 
 function Acceso({ entrar }: { entrar: () => void }) {

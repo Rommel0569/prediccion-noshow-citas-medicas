@@ -62,3 +62,8 @@ def guardar_establecimiento(nombre):
 
 def servicios():
     return _info().get("servicios") or ["Medicina General"]
+
+
+def distritos():
+    """Zonas de residencia que ofrece el registro de pacientes."""
+    return _info().get("distritos") or []

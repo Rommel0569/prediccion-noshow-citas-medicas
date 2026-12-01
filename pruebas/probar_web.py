@@ -3,6 +3,7 @@
 Usa servidores de prueba de Telegram y Twilio; no llama ni envía nada real.   Ejecutar:  python -m pruebas.probar_web
 """
 import os
+import pathlib
 import tempfile
 from datetime import date, timedelta
 from urllib.parse import urlsplit
@@ -20,6 +21,8 @@ os.environ.pop("DATABASE_URL", None)
 from fastapi.testclient import TestClient                      # noqa: E402
 
 from api.main import app                                       # noqa: E402
+from noshow.config import cargar_config  # noqa: E402
+from noshow.datos import cargar  # noqa: E402
 from noshow.contacto import almacen, trabajador                # noqa: E402
 
 web = TestClient(app)
@@ -57,6 +60,14 @@ verificar("editar actualiza el teléfono",
 # --- citas
 ev = post("/evaluar", id_paciente="W1", fecha_cita=dia(10)).json()
 verificar("la evaluación usa los datos del paciente", 0 < ev["probabilidad"] < 1 and ev["accion"] and ev["factores"])
+post("/pacientes", **{**p, "id_paciente": "H1", "telefono": "930000020"})
+antes = post("/evaluar", id_paciente="H1", fecha_cita=dia(10)).json()
+for n in (-90, -60, -30):       # tres inasistencias ya registradas
+    almacen.registrar_asistencia(almacen.agendar_cita("H1", HOY + timedelta(days=n), "Cardiología", "Mañana",
+                                                      fecha_registro=HOY + timedelta(days=n - 7)), False)
+r = post("/evaluar", id_paciente="H1", fecha_cita=dia(10))
+verificar("evaluar a un paciente con historial usa sus inasistencias y sube el riesgo",
+          r.status_code == 200 and r.json()["faltas_previas"] == 3 and r.json()["probabilidad"] > antes["probabilidad"])
 r = post("/citas", id_paciente="W1", fecha_cita=dia(2), servicio="Cardiología")
 cita = r.json()["id_cita"]
 verificar("agendar una cita", r.status_code == 200)
@@ -146,6 +157,31 @@ verificar("la asistencia no se registra antes del día", post(f"/citas/{cita}/es
 verificar("cancelar una cita", post(f"/citas/{cita}/estado", estado="cancelada").status_code == 200
           and almacen.obtener_cita(cita)["estado"] == "cancelada")
 verificar("una cita cancelada ya no se confirma", post(f"/citas/{cita}/estado", estado="confirmada").status_code == 409)
+
+# --- el modelo: distritos, predicciones guardadas, seguimiento y exportación
+zonas = web.get("/api/catalogos").json()["zonas"]
+verificar("el registro ofrece los 29 distritos de Arequipa", len(zonas) == 29 and "Cayma" in zonas)
+id_pred = post("/citas", id_paciente="H1", fecha_cita=dia(5), servicio="Pediatría").json()["id_cita"]
+verificar("al dar la cita se guarda lo que estimó el modelo", id_pred in almacen.citas_con_prediccion())
+almacen.guardar_prediccion(id_pred, 0.99, "alto", "otro")
+guardada = almacen.predicciones_y_resultado().set_index("id_cita").loc[id_pred]
+verificar("la primera predicción no se reemplaza", guardada["modelo"] != "otro")
+hoy_cita = post("/citas", id_paciente="H1", fecha_cita=dia(0), servicio="Neurología").json()["id_cita"]
+post(f"/citas/{hoy_cita}/estado", estado="no_asistio")
+s = web.get("/api/modelo/seguimiento").json()
+verificar("el seguimiento compara predicción y asistencia real",
+          s["cerradas"] >= 1 and s["inasistencias"] >= 1 and sum(n["citas"] for n in s["por_nivel"]) == s["cerradas"])
+m = web.get("/api/modelo").json()
+verificar("la pantalla El modelo entrega métricas y escenarios",
+          m["comparacion"]["Gradient Boosting"]["auc"] > 0.7 and len(m["reduccion"]["escenarios"]) == 4 and m["piloto"])
+r = web.get("/api/modelo/historial.csv")
+archivo = os.path.join(tempfile.mkdtemp(), "historial.csv")
+pathlib.Path(archivo).write_bytes(r.content)
+cfg_local = cargar_config("config/formato_estandar.yaml")
+cfg_local["archivo_datos_abs"] = archivo
+local, _ = cargar(cfg_local)
+verificar("el historial exportado sirve para recalibrar",
+          r.status_code == 200 and len(local) == s["historial"] and local["falto"].sum() >= 1 and "H1" in set(local["id_paciente"]))
 
 # --- acceso con contraseña
 os.environ["APP_PASSWORD"] = "clave-de-prueba"
