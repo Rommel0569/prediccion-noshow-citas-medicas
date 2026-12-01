@@ -4,8 +4,14 @@ Un solo proceso carga el modelo una vez (el plan gratuito tiene 512 MB). La web 
 plataforma (PORT) y los datos están en Postgres (DATABASE_URL), por lo que sobreviven a los reinicios del servidor.
 """
 import os
+import time
 
-import uvicorn
+# El servidor trabaja en UTC: sin esto, desde las 19:00 de Perú "hoy" sería el día siguiente (citas, avisos y registros).
+os.environ["TZ"] = os.getenv("ZONA_HORARIA", "<-05>5")      # formato POSIX de UTC−5, sin horario de verano
+if hasattr(time, "tzset"):                                   # no existe en Windows, donde se usa la hora del equipo
+    time.tzset()
+
+import uvicorn  # noqa: E402
 
 os.environ.setdefault("NOSHOW_BOT", "1")
 os.environ.setdefault("NOSHOW_SIN_SHAP", "1")
