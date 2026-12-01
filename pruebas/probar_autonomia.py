@@ -124,6 +124,38 @@ pend = almacen.pendientes_manuales()
 verificar("si la llamada automática falla, el paciente pasa al personal",
           res.get("derivados_al_personal") == 1 and (not pend.empty) and (pend["id_cita"] == "X1").any())
 
+# --- orden del flujo: dar tiempo para responder, recordar el día anterior y no quitar cupos sin haber contactado
+from noshow.contacto import reasignacion              # noqa: E402
+
+
+def alta(id_cita):
+    return pd.DataFrame([{"id_cita": id_cita, "fecha_cita": pd.Timestamp(dia(2)), "servicio": "", "nivel": "alto",
+                          "prioridad_llamada": True}])
+
+
+for nombre in ("J", "K"):
+    almacen.registrar_paciente(nombre, 30, "", 0, 0, 0, "", 1)
+almacen.registrar_destinatario("J", "telefono", "+51900000011")
+cj = almacen.agendar_cita("J", dia(2), "Cardiología", "Mañana", fecha_registro=dia(-5))
+ck = almacen.agendar_cita("K", dia(2), "Cardiología", "Mañana", fecha_registro=dia(-5))
+almacen.registrar_contacto(ck, "K", "llamada", "llamada", dia(2), "pendiente_manual")
+almacen.registrar_contacto(cj, "J", "sms", "confirmacion", dia(2), "enviado")
+escala = lambda t: set(despacho.plan_escalamiento(canales, t)["id_cita"])           # noqa: E731
+verificar("no se escala a llamada apenas enviada la confirmación", cj not in escala(datetime.now()))
+verificar("sin respuesta tras la espera y a menos de 48 h, se escala a llamada", cj in escala(ahora + timedelta(days=1, hours=14)))
+vispera = ahora.replace(hour=12) + timedelta(days=1)          # faltan 20 h para las 08:00 del día de la cita
+vispera_tarde = ahora.replace(hour=23) + timedelta(days=1)
+libres = lambda t: set(reasignacion.cupos_liberables(pd.concat([alta(cj), alta(ck)]), 24, t)["id_cita"])     # noqa: E731
+verificar("no se libera el cupo de quien aún no se llegó a contactar", ck not in libres(vispera_tarde))
+verificar("quien fue contactado y no confirmó libera el cupo en las últimas 24 h", cj in libres(vispera_tarde))
+verificar("recién contactado, el cupo no se libera todavía",
+          cj not in set(reasignacion.cupos_liberables(alta(cj), 72, datetime.now())["id_cita"]))
+final = set(despacho.plan_recordatorio_final(canales, vispera)["id_cita"])
+verificar("el día anterior se envía un segundo recordatorio", cj in final and ck not in final)
+almacen.registrar_contacto(cj, "J", "sms", "recordatorio_24h", dia(2), "enviado")
+verificar("el recordatorio del día anterior no se repite",
+          cj not in set(despacho.plan_recordatorio_final(canales, vispera)["id_cita"]))
+
 print(f"\n{sum(resultados)}/{len(resultados)} verificaciones correctas")
 raise SystemExit(0 if all(resultados) else 1)
 

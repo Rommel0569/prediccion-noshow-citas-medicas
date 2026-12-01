@@ -5,7 +5,7 @@ import pandas as pd
 
 from . import almacen, mensajes
 from .canales import ErrorCanal
-from .despacho import limpiar_id
+from .despacho import esperado_lo_suficiente, limpiar_id
 
 HORA_CONSULTA = 8     # hora de inicio supuesta de la consulta para medir el plazo de confirmación
 COLUMNAS = ["id_cita", "fecha_cita", "servicio", "motivo"]
@@ -13,14 +13,18 @@ COLUMNAS = ["id_cita", "fecha_cita", "servicio", "motivo"]
 
 def cupos_liberables(agenda, horas_limite, referencia):
     """Cupos que deben liberarse: el paciente canceló o pidió reprogramar (cualquier riesgo), o una cita priorizada
-    (llamada o riesgo alto) no se confirmó dentro del plazo."""
+    (llamada o riesgo alto) no se confirmó dentro del plazo pese a haber sido contactado con tiempo para responder."""
     contactos = almacen.listar_contactos()
     info = {}      # id_cita -> (fecha, servicio, priorizada)
     for r in agenda.to_dict("records"):
         info[limpiar_id(r["id_cita"])] = (pd.Timestamp(r["fecha_cita"]).date(), r.get("servicio") or "",
                                           bool(r.get("prioridad_llamada")) or r.get("nivel") == "alto")
-    respuestas, citas = {}, almacen.citas_por_id()
+    respuestas, citas, ultimo_intento = {}, almacen.citas_por_id(), {}
     if not contactos.empty:
+        # el aviso del día anterior es un recordatorio: no cuenta como el intento que abre el plazo de respuesta
+        intentos = contactos[contactos["estado"].isin(["enviado", "realizado"]) & (contactos["tipo"] != "recordatorio_24h")]
+        for c in intentos.sort_values("id").to_dict("records"):
+            ultimo_intento[c["id_cita"]] = c
         ok = contactos[contactos["estado"].isin(["enviado", "pendiente_manual", "realizado"]) & (contactos["id_cita"] != "")]
         respuestas = {k: set(s.dropna()) for k, s in ok.groupby("id_cita")["respuesta"]}
         for id_cita, c in ((i, citas.get(i)) for i in respuestas if i not in info):
@@ -44,6 +48,9 @@ def cupos_liberables(agenda, horas_limite, referencia):
         else:
             horas = (datetime.combine(fecha, time(HORA_CONSULTA)) - referencia).total_seconds() / 3600
             if not 0 <= horas <= horas_limite:
+                continue
+            intento = ultimo_intento.get(id_cita)       # no se quita el cupo a quien no se llegó a contactar
+            if not intento or not esperado_lo_suficiente(intento, referencia):
                 continue
             motivo = f"Sin confirmación a {horas_limite} h de la cita"
         if fecha >= referencia.date():                                        # solo cupos de hoy en adelante

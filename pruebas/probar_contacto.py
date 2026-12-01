@@ -57,7 +57,7 @@ def escribir(chat, texto=None, callback=None):
         COLA.append({"update_id": n, "callback_query": {"id": f"cb{n}", "data": callback, "message": {"chat": {"id": chat}}}})
 
 
-hoy = pd.Timestamp("2026-11-10")
+hoy = pd.Timestamp.today().normalize()      # relativo: los contactos se registran con la hora real
 agenda = pd.DataFrame([
     {"id_cita": "100", "id_paciente": "P1", "fecha_cita": hoy + pd.Timedelta(days=1), "nivel": "alto", "canal_accion": "whatsapp", "prioridad_llamada": False, "servicio": "Cardiología"},
     {"id_cita": "101", "id_paciente": "P2", "fecha_cita": hoy + pd.Timedelta(days=1), "nivel": "bajo", "canal_accion": "sms", "prioridad_llamada": False, "servicio": "Cardiología"},
@@ -82,8 +82,8 @@ verificar("el bot pide compartir el número (botón de contacto)", any("request_
 verificar("código inválido no registra a nadie", almacen.id_por_destino("telegram", 777, solo_verificados=False) is None)
 verificar("el código es de un solo uso", almacen.consumir_vinculo(cod1) is None)
 verificar("sin verificar no se envían avisos", despacho.plan(pd.DataFrame([{
-    "id_cita": "100", "id_paciente": "P1", "fecha_cita": pd.Timestamp("2026-11-11"), "nivel": "alto", "canal_accion": "whatsapp"}]),
-    canales, pd.Timestamp("2026-11-10"))["estado"].iloc[0] == "Sin destino")
+    "id_cita": "100", "id_paciente": "P1", "fecha_cita": hoy + pd.Timedelta(days=1), "nivel": "alto", "canal_accion": "whatsapp"}]),
+    canales, hoy)["estado"].iloc[0] == "Sin destino")
 
 contacto(555, "51900000555")                        # P1 comparte su número real: coincide (sin prefijo + ni espacios)
 contacto(556, "51999999999", user_id=999)           # P2 intenta compartir el contacto de otra persona
