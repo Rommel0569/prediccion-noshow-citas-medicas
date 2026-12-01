@@ -42,6 +42,11 @@ def _ciclo(canales, sistema, ahora, limite):
     if not esc.empty:
         res, _ = despacho.ejecutar(esc, canales, nombre, limite)
         resumen["escalamientos"] += sum(v for k, v in res.items() if k != "omitidos")
+    if not manual:
+        final = despacho.plan_recordatorio_final(canales, ahora)
+        if not final.empty:
+            res, _ = despacho.ejecutar(final, canales, nombre, limite)
+            resumen["recordatorios_finales"] += sum(v for k, v in res.items() if k != "omitidos")
 
     todas = agenda_db.construir(sistema, cfg, ahora.date(), estados=agenda_db.FUTURAS)
     if not todas.empty:         # citas creadas por otra vía (p. ej. el bot): se guarda su primera predicción

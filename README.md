@@ -49,7 +49,9 @@ pago. La cuenta de prueba solo llama a números verificados y antepone un aviso 
 
 El planificador revisa las citas cada 5 minutos y contacta por el canal verificado de cada paciente dentro de su ventana de
 tiempo (72 h para confirmar, 48 h para recordar): Telegram; si solo hay teléfono, SMS o llamada; si no hay canal, queda para
-el personal. Escala a llamada a quien no responde, y los cupos cancelados o sin confirmar se ofrecen a la lista de espera.
+el personal. Si a 48 h de la cita no hay respuesta, escala a llamada (esperando al menos 12 h desde el mensaje), y el día
+anterior repite el recordatorio. Se ofrecen a la lista de espera los cupos cancelados y, en las últimas 24 h, los de citas
+prioritarias que no confirmaron pese a haber sido contactadas con al menos 12 h para responder.
 En modo **"Los hago yo"** no envía nada: prepara la lista de pacientes por atender.
 
 El bot de Telegram entiende español coloquial y actúa solo sobre las citas del paciente (consultar, confirmar, cancelar,
@@ -90,7 +92,7 @@ Sin red ni credenciales (usan servidores de prueba de Telegram y Twilio):
 python -m pruebas.probar_casos          # 11: reglas sobre 100 casos de Arequipa
 python -m pruebas.probar_contacto       # 31: vinculación, envíos, respuestas y cupos
 python -m pruebas.probar_conversacion   # 26: bot
-python -m pruebas.probar_autonomia      # 21: planificador
+python -m pruebas.probar_autonomia      # 28: planificador y orden del flujo de contacto
 python -m pruebas.probar_web            # 49: pantallas (API), llamadas, modo manual y acceso
 ```
 
@@ -139,6 +141,7 @@ Para que la web use otro modelo, cambie `MODELO` en `api/nucleo.py` y la configu
 - El SMS se asocia a −16 % de inasistencia al comparar citas con la misma anticipación (dato observacional).
 - Validación en 5 periodos sucesivos: AUC medio 0,737. En zonas ocultadas al entrenar: 0,728 frente a 0,731.
 - Reducción esperada según supuestos: 5,1 % (conservador), 10,4 % (prudente), 21,3 % (referencia) y 25,2 % (optimista).
+- Con las mismas variables, LightGBM, XGBoost y CatBoost dan AUC de 0,730 a 0,732 (`herramientas/comparar_boosting.py`).
 - Observado en los datos (citas con 3 o más días): con SMS faltó el 26,2 % y sin SMS el 32,7 % (ajustado). La diferencia es
   mayor en el tercio de más riesgo (7,6 puntos) que en el de menos (4,9). Es observacional: la prueba de falsificación
   muestra que quienes recibieron SMS tenían más inasistencias previas.

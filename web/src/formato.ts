@@ -10,7 +10,7 @@ export const RESPUESTAS: Record<string, string> = {
 }
 export const TIPOS: Record<string, string> = {
   confirmacion: 'Pedir confirmación', recordatorio: 'Recordar la cita', llamada: 'Llamar', visita: 'Visita domiciliaria',
-  consulta: 'Pide hablar con una persona',
+  consulta: 'Pide hablar con una persona', recordatorio_24h: 'Recordar el día anterior',
 }
 export const CANALES: Record<string, string> = {
   telegram: 'Telegram', sms: 'SMS', llamada: 'Llamada', visita: 'Visita', personal: 'Personal', confirmacion: 'Por definir', recordatorio: 'Por definir',

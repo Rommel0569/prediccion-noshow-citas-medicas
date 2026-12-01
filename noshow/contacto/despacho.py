@@ -12,7 +12,9 @@ from .canales import ErrorCanal
 # Días antes de la cita desde los que corresponde contactar (72 h para confirmar, 48 h para recordar)
 VENTANA_DIAS = {"confirmacion": 3, "recordatorio": 2, "llamada": 3, "visita": 5}
 ETIQUETA_TIPO = {"confirmacion": "Confirmación", "recordatorio": "Recordatorio", "llamada": "Llamada", "visita": "Visita",
-                 "consulta": "Consulta del paciente"}
+                 "consulta": "Consulta del paciente", "recordatorio_24h": "Recordatorio del día anterior"}
+HORAS_ESCALAMIENTO = 48     # sin respuesta a la confirmación y a menos de estas horas: llamada (antes de liberar el cupo)
+HORAS_PARA_RESPONDER = 12   # tiempo mínimo que se espera una respuesta antes de insistir o liberar el cupo
 COLUMNAS = ["id_cita", "id_paciente", "tipo", "destino", "estado", "fecha_cita", "servicio", "dias", "nivel"]
 _USUARIO_BOT = {}
 OPERACION = threading.RLock()   # el planificador y la web comparten proceso: nunca contactan a la vez (evita duplicados)
@@ -76,7 +78,13 @@ def plan(agenda, canales, referencia, ignorar_ventana=False, llamada_automatica=
     return pd.DataFrame(filas, columns=COLUMNAS)
 
 
-def plan_escalamiento(canales, ahora, horas=24, manual=False):
+def esperado_lo_suficiente(contacto, ahora, horas=HORAS_PARA_RESPONDER):
+    """¿Pasó el tiempo mínimo desde que el contacto salió, para que el paciente pudiera responder?"""
+    salida = contacto.get("enviado_en") or contacto.get("creado")
+    return isinstance(salida, str) and pd.Timestamp(ahora) - pd.Timestamp(salida) >= pd.Timedelta(hours=horas)
+
+
+def plan_escalamiento(canales, ahora, horas=HORAS_ESCALAMIENTO, manual=False):
     """Pacientes que recibieron la confirmación, no respondieron y a quienes les falta poco: pasa a llamada."""
     cont = almacen.listar_contactos()
     if cont.empty:
@@ -89,12 +97,41 @@ def plan_escalamiento(canales, ahora, horas=24, manual=False):
         cita = citas.get(r["id_cita"])
         if (cita and cita["estado"] != "agendada") or (r["id_cita"], "llamada") in existentes or not r["fecha_cita"]:
             continue
+        if not esperado_lo_suficiente(r, ahora):
+            continue
         faltan = (pd.Timestamp(r["fecha_cita"]) + pd.Timedelta(hours=8) - pd.Timestamp(ahora)).total_seconds() / 3600
         if 0 <= faltan <= horas:
             filas.append({"id_cita": r["id_cita"], "id_paciente": r["id_paciente"], "tipo": "llamada",
                           "destino": _destino("llamada", r["id_paciente"], dest, canales, True, manual), "estado": "Listo",
                           "fecha_cita": pd.Timestamp(r["fecha_cita"]), "servicio": (cita or {}).get("servicio") or "",
                           "dias": 0, "nivel": "alto"})
+    return pd.DataFrame(filas, columns=COLUMNAS)
+
+
+def plan_recordatorio_final(canales, ahora):
+    """Segundo aviso, el día anterior, a quien ya fue contactado antes y mantiene su cita (haya confirmado o no)."""
+    cont = almacen.listar_contactos()
+    if cont.empty:
+        return pd.DataFrame(columns=COLUMNAS)
+    hoy = pd.Timestamp(ahora).normalize()
+    previos = cont[cont["tipo"].isin(["confirmacion", "recordatorio", "llamada"]) & cont["estado"].isin(["enviado", "realizado"])
+                   & (cont["creado"].str[:10] < str(hoy.date()))]
+    existentes, dest = almacen.contactos_existentes(), almacen.destinatarios_activos()
+    citas, liberadas = almacen.citas_por_id(), almacen.reasignaciones_vigentes()
+    filas = []
+    for id_cita in dict.fromkeys(previos["id_cita"]):
+        cita = citas.get(id_cita)
+        if not cita or cita["estado"] not in ("agendada", "confirmada") or id_cita in liberadas \
+                or (id_cita, "recordatorio_24h") in existentes:
+            continue
+        if (pd.Timestamp(cita["fecha_cita"]) - hoy).days != 1:
+            continue
+        destino = _destino("recordatorio_24h", cita["id_paciente"], dest, canales, False)
+        if destino == "Sin destino registrado":
+            continue
+        filas.append({"id_cita": id_cita, "id_paciente": cita["id_paciente"], "tipo": "recordatorio_24h", "destino": destino,
+                      "estado": "Listo", "fecha_cita": pd.Timestamp(cita["fecha_cita"]), "servicio": cita["servicio"] or "",
+                      "dias": 1, "nivel": ""})
     return pd.DataFrame(filas, columns=COLUMNAS)
 
 
