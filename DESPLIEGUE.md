@@ -14,11 +14,11 @@ Tiempo estimado: 15 minutos. Necesita una cuenta de GitHub (ya tiene el reposito
 
 ## 1. Base de datos
 
-**Para una demostración no hace falta ninguna.** Con `base_temporal: true` en `config/establecimiento.yaml` (así viene), la web
+**Para una demostración no hace falta ninguna.** Con `base_temporal: true` en `config/establecimiento.yaml`, la web
 usa en Render una base propia, gratuita y sin cuotas, que se borra al reiniciar o volver a publicar. Si ya existe
 `DATABASE_URL`, se ignora.
 
-Para conservar los datos, ponga `base_temporal: false` y configure un Postgres. Por ejemplo, con Supabase:
+Para conservar los datos, deje `base_temporal: false` (así viene) y configure un Postgres. Por ejemplo, con Supabase:
 
 1. Entre a https://supabase.com e inicie sesión con GitHub.
 2. *New project*: nombre, una contraseña de base de datos **solo con letras y números** (guárdela) y la región más cercana a la

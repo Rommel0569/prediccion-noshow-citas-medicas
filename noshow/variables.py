@@ -18,6 +18,10 @@ def agregar_historial(df, historial=None):
         out["faltas_previas"] = out["faltas_previas"].fillna(0).astype(int) if "faltas_previas" in out else 0
         return out
 
+    # las fechas pueden llegar con distinta resolución según su origen, y el cruce exige el mismo tipo
+    base["fecha_cita"] = pd.to_datetime(base["fecha_cita"]).astype("datetime64[ns]")
+    pasado["fecha_cita"] = pd.to_datetime(pasado["fecha_cita"]).astype("datetime64[ns]")
+
     por_dia = pasado.groupby(["id_paciente", "fecha_cita"], as_index=False)["falto"].sum()
     por_dia = por_dia.sort_values(["id_paciente", "fecha_cita"])
     por_dia["faltas_acum"] = por_dia.groupby("id_paciente")["falto"].cumsum()

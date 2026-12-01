@@ -44,6 +44,10 @@ def _ciclo(canales, sistema, ahora, limite):
         resumen["escalamientos"] += sum(v for k, v in res.items() if k != "omitidos")
 
     todas = agenda_db.construir(sistema, cfg, ahora.date(), estados=agenda_db.FUTURAS)
+    if not todas.empty:         # citas creadas por otra vía (p. ej. el bot): se guarda su primera predicción
+        guardadas = almacen.citas_con_prediccion()
+        for f in todas[~todas["id_cita"].isin(guardadas)].itertuples():
+            almacen.guardar_prediccion(f.id_cita, f.probabilidad, f.nivel, sistema.nombre_modelo)
     _, asignadas = reasignacion.reasignar(todas, SIN_ENVIOS if manual else canales, horas, ahora, nombre)
     resumen["cupos_reasignados"] += len(asignadas)
 

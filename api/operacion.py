@@ -1,4 +1,5 @@
 """Rutas del personal de admisión y citas: pendientes del día, pacientes, citas, llamadas y lista de espera."""
+import logging
 from collections import Counter
 from datetime import date, datetime, timedelta
 from typing import Literal
@@ -15,6 +16,7 @@ from noshow.variables import agregar_historial
 
 from . import nucleo
 
+log = logging.getLogger("noshow")
 rutas = APIRouter()
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 DIAS_PROXIMOS = 7
@@ -55,7 +57,7 @@ def estado():
 
 @rutas.get("/catalogos")
 def catalogos():
-    return {"zonas": sorted(nucleo.sistema().codificador.tasas_), "servicios": parametros.servicios()}
+    return {"zonas": parametros.distritos(), "servicios": parametros.servicios()}
 
 
 class Modo(BaseModel):
@@ -262,26 +264,32 @@ def _factor(var, aporte, valor):
     return {"etiqueta": NOMBRES_LEGIBLES[var], "valor": v, "aporte": float(aporte)}
 
 
+def _caso(p, fecha_cita, servicio="", turno=""):
+    """La cita que se evalúa, con los datos del paciente y sus inasistencias anteriores."""
+    hoy_ = date.today()
+    dest = almacen.destinatarios_activos()
+    pasadas = [x for x in almacen.citas_de_paciente(p["id_paciente"], solo_vigentes=False)
+               if x["estado"] in ("atendida", "no_asistio") and x["fecha_cita"] < str(fecha_cita)]
+    caso = pd.DataFrame([{
+        "id_cita": "CASO", "id_paciente": p["id_paciente"], "fecha_registro": pd.Timestamp(hoy_),
+        "fecha_cita": pd.Timestamp(fecha_cita), "dias_anticipacion": (fecha_cita - hoy_).days,
+        "dia_semana": fecha_cita.weekday(), "edad": p["edad"], "zona": (p["zona"] or "SIN ZONA").upper(),
+        "subsidio": p["subsidio"], "hipertension": p["hipertension"], "diabetes": p["diabetes"],
+        "canal_disponible": agenda_db.canal_disponible(p["id_paciente"], dest), "servicio": servicio.upper(),
+        "turno_tarde": int(turno == "Tarde")}])
+    historial = pd.DataFrame({"id_paciente": [x["id_paciente"] for x in pasadas],
+                              "fecha_cita": pd.to_datetime([x["fecha_cita"] for x in pasadas]),
+                              "falto": [int(x["estado"] == "no_asistio") for x in pasadas]})
+    return agregar_historial(caso, historial if len(historial) else None), len(pasadas)
+
+
 @rutas.post("/evaluar")
 def evaluar(c: Consulta):
     """Riesgo de una cita que se quiere dar, con los datos que admisión ya tiene del paciente."""
     p = _paciente(c.id_paciente)
-    hoy_ = date.today()
-    if c.fecha_cita < hoy_:
+    if c.fecha_cita < date.today():
         raise HTTPException(422, "La fecha de la cita no puede ser anterior a hoy.")
-    dest = almacen.destinatarios_activos()
-    pasadas = [x for x in almacen.citas_de_paciente(p["id_paciente"], solo_vigentes=False)
-               if x["estado"] in ("atendida", "no_asistio") and x["fecha_cita"] < str(c.fecha_cita)]
-    caso = pd.DataFrame([{
-        "id_cita": "CASO", "id_paciente": p["id_paciente"], "fecha_registro": pd.Timestamp(hoy_),
-        "fecha_cita": pd.Timestamp(c.fecha_cita), "dias_anticipacion": (c.fecha_cita - hoy_).days,
-        "dia_semana": c.fecha_cita.weekday(), "edad": p["edad"], "zona": (p["zona"] or "SIN ZONA").upper(),
-        "subsidio": p["subsidio"], "hipertension": p["hipertension"], "diabetes": p["diabetes"],
-        "canal_disponible": agenda_db.canal_disponible(p["id_paciente"], dest), "servicio": "", "turno_tarde": 0}])
-    historial = pd.DataFrame({"id_paciente": [x["id_paciente"] for x in pasadas],
-                              "fecha_cita": pd.to_datetime([x["fecha_cita"] for x in pasadas]),
-                              "falto": [int(x["estado"] == "no_asistio") for x in pasadas]})
-    caso = agregar_historial(caso, historial if len(historial) else None)
+    caso, citas_previas = _caso(p, c.fecha_cita)
     s, cfg = nucleo.sistema(), parametros.cfg_activa()
     prob = s.probabilidad(caso)
     r = recomendar(caso, prob, s.nivel(prob), cfg, s.info).iloc[0]
@@ -290,7 +298,7 @@ def evaluar(c: Consulta):
     except Exception:                       # la explicación no debe impedir usar la predicción
         factores = []
     return {"probabilidad": float(prob[0]), "nivel": str(r["nivel"]), "accion": r["accion"], "momento": r["momento"],
-            "faltas_previas": int(caso["faltas_previas"].iloc[0]), "citas_previas": len(pasadas), "factores": factores}
+            "faltas_previas": int(caso["faltas_previas"].iloc[0]), "citas_previas": citas_previas, "factores": factores}
 
 
 class Cita(BaseModel):
@@ -312,7 +320,14 @@ def agendar(c: Cita):
     if any(x["fecha_cita"] == str(c.fecha_cita) and x["servicio"] == c.servicio and x["id_cita"] != c.reemplaza
            for x in almacen.citas_de_paciente(p["id_paciente"], desde=c.fecha_cita)):
         raise HTTPException(409, "El paciente ya tiene una cita de esa especialidad ese día.")
+    caso, _ = _caso(p, c.fecha_cita, c.servicio, c.turno)
     id_cita = almacen.agendar_cita(p["id_paciente"], c.fecha_cita, c.servicio, c.turno)
+    try:                        # se guarda lo que el modelo estimó al dar la cita, para compararlo con lo que ocurra
+        s = nucleo.sistema()
+        prob = s.probabilidad(caso)
+        almacen.guardar_prediccion(id_cita, prob[0], s.nivel(prob)[0], s.nombre_modelo)
+    except Exception as e:      # la cita ya está registrada: el planificador volverá a intentarlo
+        log.warning("Predicción no guardada: %s", type(e).__name__)
     if anterior and anterior["estado"] in nucleo.VIGENTES:      # el cupo anterior queda libre para la lista de espera
         almacen.actualizar_estado_cita(c.reemplaza, "cancelada")
     return {"id_cita": id_cita}

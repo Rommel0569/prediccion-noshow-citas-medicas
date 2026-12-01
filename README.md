@@ -31,6 +31,7 @@ Está pensada para el personal de admisión y citas: una pantalla por tarea.
 | **Citas** | Confirmar, reprogramar, cancelar y registrar la asistencia |
 | **Lista de espera** | Cupos libres, pacientes que esperan y ofertas hechas |
 | **Contactos realizados** | Mensajes y llamadas, respuestas y fallos; descarga en CSV |
+| **El modelo** | Desempeño en datos de prueba, reducción esperada, predicción frente a asistencia real y descarga del historial |
 
 ### Llamadas
 
@@ -73,7 +74,7 @@ web/src/        interfaz en React
 web/dist/       interfaz compilada que sirve la API (regenerar: cd web && npm install && npm run build)
 noshow/         modelo, variables, reglas de decisión e indicadores
 noshow/contacto/  base de datos, canales, bot, planificador, llamadas y lista de espera
-herramientas/   entrenar, evaluar, recalibrar y experimentos
+herramientas/   entrenar, evaluar, resultados_ml, recalibrar y experimentos
 pruebas/        pruebas automáticas
 config/         parámetros por establecimiento
 datos/          plantillas, ejemplos y resultados de las pruebas
@@ -90,7 +91,7 @@ python -m pruebas.probar_casos          # 11: reglas sobre 100 casos de Arequipa
 python -m pruebas.probar_contacto       # 31: vinculación, envíos, respuestas y cupos
 python -m pruebas.probar_conversacion   # 26: bot
 python -m pruebas.probar_autonomia      # 21: planificador
-python -m pruebas.probar_web            # 42: pantallas (API), llamadas, modo manual y acceso
+python -m pruebas.probar_web            # 49: pantallas (API), llamadas, modo manual y acceso
 ```
 
 ## 6. Aplicarlo en otro establecimiento
@@ -120,8 +121,11 @@ inasistencia (`valores.falto_si`), la capacidad de llamadas (`niveles.alto_perce
 | Datos disponibles | Qué hacer | Comando |
 |---|---|---|
 | Sin datos locales | Usar el modelo base (ordena bien el riesgo; los % son aproximados) | — |
-| Al menos 200 citas con resultado | Recalibrar | `python -m herramientas.recalibrar --config config/mi_hospital.yaml --salida modelos/mi_hospital.joblib` |
-| Un año o más | Reentrenar | `python -m herramientas.entrenar --config config/mi_hospital.yaml --salida modelos/mi_hospital.joblib` |
+| Unos cientos de citas con resultado (mínimo 200) | Recalibrar | `python -m herramientas.recalibrar --config config/mi_hospital.yaml --salida modelos/mi_hospital.joblib` |
+| Varios miles de citas (idealmente un año) | Reentrenar | `python -m herramientas.entrenar --config config/mi_hospital.yaml --salida modelos/mi_hospital.joblib` |
+
+La pantalla **El modelo** descarga el historial registrado en la web en este mismo formato. En la curva de aprendizaje,
+con 1 000 citas el AUC medio fue 0,671; con 5 000, 0,705; y con 20 000, 0,728.
 
 Para que la web use otro modelo, cambie `MODELO` en `api/nucleo.py` y la configuración en `noshow/parametros.py`.
 
@@ -133,6 +137,9 @@ Para que la web use otro modelo, cambie `MODELO` en `api/nucleo.py` y la configu
 - Simulación sobre inasistencias reales (`herramientas/evaluar.py`): el sistema evita 1 038 de 4 882 (−21 %) frente a 634
   (−13 %) del SMS a todos, a S/ 14,24 por inasistencia evitada.
 - El SMS se asocia a −16 % de inasistencia al comparar citas con la misma anticipación (dato observacional).
+- Validación en 5 periodos sucesivos: AUC medio 0,737. En zonas ocultadas al entrenar: 0,728 frente a 0,731.
+- Reducción esperada según supuestos: 5,1 % (conservador), 10,4 % (prudente), 21,3 % (referencia) y 25,2 % (optimista).
+- Todo lo anterior se recalcula con `python -m herramientas.resultados_ml --figuras figuras` (las figuras requieren matplotlib).
 - La anticipación es el factor dominante: sin las citas del mismo día el AUC baja a 0,60.
 - El modelo no se validó con datos peruanos; el efecto de la llamada y la visita proviene de la literatura; los costos de
   visita y consulta son supuestos. Falta un piloto en un establecimiento.

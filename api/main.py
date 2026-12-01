@@ -21,7 +21,7 @@ from noshow.config import RAIZ
 from noshow.contacto import voz
 from noshow.contacto.canales import ErrorCanal
 
-from . import acceso, nucleo, operacion
+from . import acceso, informe, nucleo, operacion
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 DIST = RAIZ / "web" / "dist"
@@ -182,6 +182,7 @@ def base_externa():
 
 app.include_router(publico)
 app.include_router(operacion.rutas, prefix="/api", dependencies=[Depends(requiere_sesion)])
+app.include_router(informe.rutas, prefix="/api", dependencies=[Depends(requiere_sesion)])
 
 
 @app.get("/_stcore/health")          # ruta de comprobación que ya tenía configurada el despliegue anterior
