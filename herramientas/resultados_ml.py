@@ -11,6 +11,7 @@ No modifica el modelo guardado. Calcula:
   4. Prueba de transferencia interna: zonas que el modelo no vio al entrenar.
   5. Aporte de cada variable (reentrenando sin ella), curva de aprendizaje y desempeño por grupo de pacientes.
   6. Reducción esperada de la inasistencia en varios escenarios, con intervalos y análisis de sensibilidad.
+  7. Evidencia observada: inasistencia real con y sin SMS por grupo de riesgo, con pruebas de robustez (evidencia.py).
 """
 import argparse
 import json
@@ -29,6 +30,7 @@ from noshow.modelo import Calibrador, SistemaRiesgo, candidatos, particion_tempo
 from noshow.recomendacion import recomendar, simular_canales
 from noshow.variables import CodificadorZona, agregar_historial, matriz
 
+from . import evidencia
 from .evaluar import efecto_sms
 
 SALIDA = RAIZ / "modelos" / "resultados_ml.json"
@@ -328,6 +330,8 @@ def calcular(log=print):
     rec = simular_canales(pru, cfg)
     rec = recomendar(rec, p, sistema.nivel(p), cfg, info)
     salida["reduccion"] = reduccion(rec, info, cfg)
+    log("7. Evidencia observada del recordatorio")
+    salida["evidencia"] = evidencia.calcular(df, variables, e)
     return salida
 
 
