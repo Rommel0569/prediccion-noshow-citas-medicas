@@ -132,7 +132,7 @@ Para que la web use otro modelo, cambie `MODELO` en `api/nucleo.py` y la configu
 ## 7. Resultados del modelo base y limitaciones
 
 - 110 516 citas válidas, 20,19 % de inasistencia. Partición temporal 80/20.
-- Gradient Boosting: AUC 0,731 (IC95 % 0,725–0,738), PR-AUC 0,344. Al marcar el 20 % de las citas agendadas encuentra el
+- Gradient Boosting: AUC 0,731 (IC95 % 0,724–0,738), PR-AUC 0,344. Al marcar el 20 % de las citas agendadas encuentra el
   28,2 % de las inasistencias (azar: 20 %; regla de solo anticipación: 23,2 %).
 - Simulación sobre inasistencias reales (`herramientas/evaluar.py`): el sistema evita 1 038 de 4 882 (−21 %) frente a 634
   (−13 %) del SMS a todos, a S/ 14,24 por inasistencia evitada.
