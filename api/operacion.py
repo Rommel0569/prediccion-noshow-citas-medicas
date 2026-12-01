@@ -51,6 +51,7 @@ def estado():
         c = nucleo.canales()
         return {"canales": {"telegram": bool(c["telegram"]), "twilio": bool(c["twilio"])},
                 "bot_activo": servicio.activo(), "manual": trabajador.modo_manual(), "base_temporal": almacen.base_temporal(),
+                "hora": almacen.ahora(),
                 "establecimiento": parametros.establecimiento()}
     return nucleo.cache.obtener("estado", calcular, ttl=10)
 
