@@ -173,7 +173,8 @@ verificar("el seguimiento compara predicción y asistencia real",
           s["cerradas"] >= 1 and s["inasistencias"] >= 1 and sum(n["citas"] for n in s["por_nivel"]) == s["cerradas"])
 m = web.get("/api/modelo").json()
 verificar("la pantalla El modelo entrega métricas y escenarios",
-          m["comparacion"]["Gradient Boosting"]["auc"] > 0.7 and len(m["reduccion"]["escenarios"]) == 4 and m["piloto"])
+          m["comparacion"]["Gradient Boosting"]["auc"] > 0.7 and len(m["reduccion"]["escenarios"]) == 4 and m["piloto"]
+          and all(g["diferencia"] > 0 for g in m["evidencia"]["grupos"]))
 r = web.get("/api/modelo/historial.csv")
 archivo = os.path.join(tempfile.mkdtemp(), "historial.csv")
 pathlib.Path(archivo).write_bytes(r.content)

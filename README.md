@@ -139,6 +139,9 @@ Para que la web use otro modelo, cambie `MODELO` en `api/nucleo.py` y la configu
 - El SMS se asocia a −16 % de inasistencia al comparar citas con la misma anticipación (dato observacional).
 - Validación en 5 periodos sucesivos: AUC medio 0,737. En zonas ocultadas al entrenar: 0,728 frente a 0,731.
 - Reducción esperada según supuestos: 5,1 % (conservador), 10,4 % (prudente), 21,3 % (referencia) y 25,2 % (optimista).
+- Observado en los datos (citas con 3 o más días): con SMS faltó el 26,2 % y sin SMS el 32,7 % (ajustado). La diferencia es
+  mayor en el tercio de más riesgo (7,6 puntos) que en el de menos (4,9). Es observacional: la prueba de falsificación
+  muestra que quienes recibieron SMS tenían más inasistencias previas.
 - Todo lo anterior se recalcula con `python -m herramientas.resultados_ml --figuras figuras` (las figuras requieren matplotlib).
 - La anticipación es el factor dominante: sin las citas del mismo día el AUC baja a 0,60.
 - El modelo no se validó con datos peruanos; el efecto de la llamada y la visita proviene de la literatura; los costos de

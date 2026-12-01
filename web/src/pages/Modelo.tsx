@@ -8,6 +8,7 @@ import { fecha, NIVELES, num, type Nivel } from '../formato'
 type Vista = 'reduccion' | 'prediccion' | 'aqui'
 
 const p1 = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${dec(v * 100, 1)} %`)
+const pts = (v: number) => `${dec(v * 100, 1)} puntos`
 const intervalo = (ic: number[]) => `IC 95 %: ${dec(ic[0] * 100, 1)} a ${dec(ic[1] * 100, 1)} %`
 
 function Reduccion({ d }: { d: any }) {
@@ -29,7 +30,22 @@ function Reduccion({ d }: { d: any }) {
           {num(d.piloto.citas_por_grupo_para_detectar['15 %'])} citas por grupo para detectar una reducción del 15 %).
         </Aviso>
       </div>
-      <Seccion titulo="Inasistencias que se evitarían">
+      <Seccion titulo="Lo observado en datos reales: citas con y sin SMS">
+        <Tabla filas={d.evidencia.grupos} clave={(g: any) => g.grupo} columnas={[
+          { titulo: 'Riesgo según el modelo', ver: (g: any) => <b>{g.grupo === 'Todas' ? 'Todas' : `Tercio ${g.grupo.toLowerCase()}`}</b> },
+          { titulo: 'Citas', ver: (g: any) => num(g.citas) },
+          { titulo: 'Faltó sin SMS', ver: (g: any) => p1(g.tasa_sin) },
+          { titulo: 'Faltó con SMS', ver: (g: any) => p1(g.tasa_con) },
+          { titulo: 'Diferencia', ver: (g: any) => <>{pts(g.diferencia)}<small>IC 95 %: {pts(g.diferencia_ic95[0])} a {pts(g.diferencia_ic95[1])}</small></> },
+          { titulo: 'Avisos por asistencia ganada', ver: (g: any) => dec(g.contactos_por_asistencia, 0) },
+        ]} />
+        <Nota>
+          {num(d.evidencia.citas)} citas con 3 o más días de anticipación; el riesgo lo calculó un modelo entrenado solo con citas anteriores
+          y las tasas están ajustadas para comparar pacientes parecidos. Es una asociación observada, no un experimento: quienes recibieron
+          el SMS tenían además más inasistencias previas, así que la causa debe confirmarse con un piloto.
+        </Nota>
+      </Seccion>
+      <Seccion titulo="Cuánto se evitaría al aplicar el sistema (simulación)">
         <div className="caja">
           <Barras titulo="Porcentaje de las inasistencias que se evita en cada escenario" formato={p1}
             series={[{ nombre: 'Sistema propuesto', color: AZUL }, { nombre: 'SMS a todos', color: NARANJA }]}
