@@ -380,6 +380,8 @@ FINALES = ("completed", "busy", "no-answer", "failed", "canceled")
 
 def _explicar_fallo(error):
     t = str(error).lower()
+    if "expired" in t:
+        return "La cuenta de prueba de Twilio venció. Marque desde su teléfono y anote la respuesta."
     if "unverified" in t or "not verified" in t:
         return ("La cuenta de prueba de Twilio solo llama a números verificados. Verifique este número en Twilio o marque "
                 "desde su teléfono.")

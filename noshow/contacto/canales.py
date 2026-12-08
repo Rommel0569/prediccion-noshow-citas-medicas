@@ -134,6 +134,18 @@ class Twilio:
         return j.get("status", ""), int(j.get("duration") or 0)
 
 
+def _twilio_activo():
+    """TWILIO_ACTIVO (1/0) manda sobre `twilio_activo` de config/establecimiento.yaml; si no se indica, está activo."""
+    valor = os.getenv("TWILIO_ACTIVO")
+    if valor:
+        return valor == "1"
+    try:
+        cfg = yaml.safe_load((RAIZ / "config" / "establecimiento.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return True
+    return cfg.get("twilio_activo") is not False
+
+
 def cargar_canales():
     """{'telegram': Telegram|None, 'twilio': Twilio|None} según las credenciales disponibles."""
     cfg = {}
@@ -152,7 +164,7 @@ def cargar_canales():
         "twilio": Twilio(sid, auth, desde, base_tw, os.getenv("TWILIO_PLANTILLA_SMS") or tw.get("plantilla_sms"),
                        os.getenv("TWILIO_URL_LLAMADA") or tw.get("url_llamada"),
                        os.getenv("URL_PUBLICA") or tw.get("url_publica") or os.getenv("RENDER_EXTERNAL_URL"))
-        if sid and auth and desde else None,
+        if sid and auth and desde and _twilio_activo() else None,
     }
 
 

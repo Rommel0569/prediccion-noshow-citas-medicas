@@ -44,8 +44,8 @@ def _destino(tipo, id_pac, dest, canales, llamada_automatica, manual=False):
         return "Llamada automática" if (llamada_automatica and telefono and canales.get("twilio")) else "Personal (manual)"
     if telegram and canales.get("telegram"):
         return "Telegram"
-    if telefono and canales.get("twilio"):
-        return "SMS"
+    if telefono:
+        return "SMS" if canales.get("twilio") else "Personal (manual)"
     return "Sin destino registrado"
 
 
