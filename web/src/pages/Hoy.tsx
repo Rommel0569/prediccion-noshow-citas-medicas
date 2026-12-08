@@ -2,6 +2,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, invalidar, useApi } from '../api'
 import { Boton, Cifras, Contenido, Encabezado, Marca, Nota, Riesgo, Seccion, Selector, Tabla, useAccion, useAvisar, useConfirmar } from '../ui'
 import { BotonLlamar } from '../Llamada'
+import { BotonMensaje } from '../Mensaje'
 import { useCambiarCita } from './acciones'
 import { ESTADOS_CITA, fecha, num, TIPOS } from '../formato'
 
@@ -84,6 +85,7 @@ export default function Hoy() {
                   <>
                     <Boton chico tipo="principal" onClick={() => navegar(`/nueva-cita?paciente=${encodeURIComponent(f.id_paciente)}&reemplaza=${encodeURIComponent(f.id_cita)}`)}>Dar nueva fecha</Boton>
                     <BotonLlamar destino={{ id_paciente: f.id_paciente, id_cita: f.id_cita }} />
+                    <BotonMensaje id_paciente={f.id_paciente} id_cita={f.id_cita} />
                   </>
                 ) },
               ]} />
@@ -94,12 +96,13 @@ export default function Hoy() {
             <Tabla alta filas={d.proximas} clave={(f: any) => f.id_cita} vacio={<>No hay citas en estos días. <Link to="/nueva-cita">Dar una cita</Link></>} columnas={[
               { titulo: 'Paciente', ver: (f: any) => <b>{f.id_paciente}</b> },
               { titulo: 'Cita', ver: (f: any) => fecha(f.fecha_cita) },
-              { titulo: 'Especialidad', ver: (f: any) => `${f.servicio} (${f.turno.toLowerCase()})` },
+              { titulo: 'Especialidad', ver: (f: any) => `${f.servicio} (${f.hora || f.turno.toLowerCase()})` },
               { titulo: 'Estado', ver: (f: any) => <Marca tono={f.estado === 'confirmada' ? 'bajo' : 'neutro'}>{ESTADOS_CITA[f.estado]}</Marca> },
               { titulo: 'Riesgo de faltar', ver: (f: any) => <Riesgo nivel={f.nivel} valor={f.probabilidad} /> },
               { titulo: 'Acciones', acciones: true, ver: (f: any) => (
                 <>
                   <BotonLlamar destino={{ id_paciente: f.id_paciente, id_cita: f.id_cita }} />
+                  <BotonMensaje id_paciente={f.id_paciente} id_cita={f.id_cita} />
                   {f.estado !== 'confirmada' && <Boton chico disabled={cambiando} onClick={() => cambiarCita(f, 'confirmada')}>Confirmar</Boton>}
                   <Boton chico disabled={cambiando} onClick={() => cambiarCita(f, 'cancelada')}>Cancelar</Boton>
                 </>

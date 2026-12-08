@@ -46,7 +46,9 @@ def cupos_liberables(agenda, horas_limite, referencia):
         elif "confirmo" in resp or not priorizada:
             continue
         else:
-            horas = (datetime.combine(fecha, time(HORA_CONSULTA)) - referencia).total_seconds() / 3600
+            exacta = (registrada or {}).get("hora")
+            inicio = time.fromisoformat(exacta) if exacta else time(HORA_CONSULTA)
+            horas = (datetime.combine(fecha, inicio) - referencia).total_seconds() / 3600
             if not 0 <= horas <= horas_limite:
                 continue
             intento = ultimo_intento.get(id_cita)       # no se quita el cupo a quien no se llegó a contactar

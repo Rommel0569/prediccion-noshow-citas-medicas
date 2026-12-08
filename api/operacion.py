@@ -122,7 +122,7 @@ def hoy():
                 continue
             vistos.add(clave)
             guion = None if p["tipo"] == "consulta" else despacho.guion(
-                p["tipo"], p["fecha_cita"], (c or {}).get("servicio") or "", nombre)
+                p["tipo"], p["fecha_cita"], (c or {}).get("servicio") or "", nombre, (c or {}).get("hora") or "")
             pendientes.append({
                 "id": int(p["id"]), "tipo": p["tipo"], "id_paciente": p["id_paciente"], "id_cita": p["id_cita"],
                 "fecha_cita": p["fecha_cita"], "motivo": p["referencia"] if isinstance(p["referencia"], str) else "",
@@ -136,7 +136,7 @@ def hoy():
         for c in citas.values():
             if c["fecha_cita"] < hoy_ or c["estado"] not in nucleo.VIGENTES:
                 continue
-            fila = {**{k: c[k] for k in ("id_cita", "id_paciente", "fecha_cita", "servicio", "turno", "estado")},
+            fila = {**{k: c[k] for k in ("id_cita", "id_paciente", "fecha_cita", "servicio", "turno", "estado", "hora")},
                     **{k: evaluadas.get(c["id_cita"], {}).get(k) for k in ("probabilidad", "nivel", "accion")},
                     "con_telefono": (c["id_paciente"], "telefono") in dest}
             if c["estado"] == "reprogramacion_solicitada":
@@ -205,8 +205,9 @@ def ver_paciente(id_paciente: str):
     return {"paciente": {k: p[k] for k in ("id_paciente", "edad", "zona", "subsidio", "hipertension", "diabetes", "telefono")},
             "telefono_autorizado": dest.get((p["id_paciente"], "telefono"), ""),
             "telegram_verificado": (p["id_paciente"], "telegram") in dest,
-            "citas": [{**{k: c[k] for k in ("id_cita", "fecha_cita", "servicio", "turno", "estado")},
-                       "guion": mensajes.llamada(c["fecha_cita"], c["servicio"], nombre)} for c in citas],
+            "citas": [{**{k: c[k] for k in ("id_cita", "fecha_cita", "servicio", "turno", "estado", "hora")},
+                       "guion": mensajes.llamada(c["fecha_cita"], c["servicio"], nombre, c["hora"] or ""),
+                       "mensaje": mensajes.confirmacion(c["fecha_cita"], c["servicio"], nombre, c["hora"] or "")} for c in citas],
             "guion": mensajes.llamada_general(nombre), "twilio": bool(nucleo.canales()["twilio"]),
             "historial": {"citas": len(pasadas), "inasistencias": sum(c["estado"] == "no_asistio" for c in pasadas)}}
 
@@ -307,6 +308,7 @@ class Cita(BaseModel):
     fecha_cita: date
     servicio: str = Field(min_length=1, max_length=80)
     turno: Literal["Mañana", "Tarde"] = "Mañana"
+    hora: str = Field("", pattern=r"^$|^([01]\d|2[0-3]):[0-5]\d$")
     reemplaza: str = Field("", max_length=40)
 
 
@@ -321,8 +323,9 @@ def agendar(c: Cita):
     if any(x["fecha_cita"] == str(c.fecha_cita) and x["servicio"] == c.servicio and x["id_cita"] != c.reemplaza
            for x in almacen.citas_de_paciente(p["id_paciente"], desde=c.fecha_cita)):
         raise HTTPException(409, "El paciente ya tiene una cita de esa especialidad ese día.")
-    caso, _ = _caso(p, c.fecha_cita, c.servicio, c.turno)
-    id_cita = almacen.agendar_cita(p["id_paciente"], c.fecha_cita, c.servicio, c.turno)
+    turno = ("Tarde" if c.hora >= "13:00" else "Mañana") if c.hora else c.turno     # con la hora, el turno se deduce
+    caso, _ = _caso(p, c.fecha_cita, c.servicio, turno)
+    id_cita = almacen.agendar_cita(p["id_paciente"], c.fecha_cita, c.servicio, turno, hora=c.hora)
     try:                        # se guarda lo que el modelo estimó al dar la cita, para compararlo con lo que ocurra
         s = nucleo.sistema()
         prob = s.probabilidad(caso)
@@ -343,7 +346,7 @@ def citas():
         evaluadas, dest = _citas_evaluadas(), almacen.destinatarios_activos()
         hoy_ = str(date.today())
         orden = pd.concat([df[df["fecha_cita"] >= hoy_].sort_values("fecha_cita"), df[df["fecha_cita"] < hoy_]])
-        filas = nucleo.registros(orden.head(600)[["id_cita", "id_paciente", "fecha_cita", "servicio", "turno", "estado"]])
+        filas = nucleo.registros(orden.head(600)[["id_cita", "id_paciente", "fecha_cita", "servicio", "turno", "estado", "hora"]])
         for f in filas:
             f["nivel"] = evaluadas.get(f["id_cita"], {}).get("nivel")
             f["probabilidad"] = evaluadas.get(f["id_cita"], {}).get("probabilidad")
@@ -369,6 +372,43 @@ def cambiar_estado(id_cita: str, e: Estado):
             raise HTTPException(409, "La asistencia se registra el día de la cita o después.")
         almacen.registrar_asistencia(id_cita, e.estado == "atendida")
     return {"estado": e.estado}
+
+
+# ------------------------------------------------------------------ mensaje enviado a pedido del personal
+class Mensaje(BaseModel):
+    canal: Literal["telegram", "sms"]
+
+
+@rutas.post("/citas/{id_cita}/mensaje")
+def enviar_mensaje(id_cita: str, m: Mensaje):
+    """Pide la confirmación de una cita ahora, por Telegram (con botones) o por SMS, y lo deja en el registro."""
+    c = _cita(id_cita)
+    if c["estado"] not in nucleo.VIGENTES or c["fecha_cita"] < str(date.today()):
+        raise HTTPException(409, "Esa cita ya no está vigente.")
+    id_paciente = c["id_paciente"]
+    canales, dest, nombre = nucleo.canales(), almacen.destinatarios_activos(), parametros.establecimiento()
+    canal = canales["telegram" if m.canal == "telegram" else "twilio"]
+    destino = dest.get((id_paciente, "telegram" if m.canal == "telegram" else "telefono"))
+    if not canal:
+        raise HTTPException(409, "Ese medio no está configurado.")
+    if not destino:
+        raise HTTPException(409, "El paciente aún no vinculó su Telegram." if m.canal == "telegram"
+                            else "El paciente no tiene un teléfono autorizado.")
+    hora = c["hora"] or ""
+    base = (id_cita, id_paciente, m.canal, "confirmacion", c["fecha_cita"])
+    with despacho.OPERACION:
+        try:
+            if m.canal == "telegram":
+                referencia = canal.enviar(destino, mensajes.confirmacion(c["fecha_cita"], c["servicio"], nombre, hora),
+                                          mensajes.botones_cita(id_cita))
+            else:
+                referencia = canal.sms(destino, despacho._texto_sms("confirmacion", c["fecha_cita"], c["servicio"], nombre,
+                                                                     "", hora))
+        except ErrorCanal as e:
+            almacen.registrar_contacto(*base, "error", error=str(e))
+            raise HTTPException(502, _explicar_fallo(e)) from None
+        almacen.registrar_contacto(*base, "enviado", referencia=referencia)
+    return {"enviado": True, "plantilla": m.canal == "sms" and bool(getattr(canal, "plantilla_sms", None))}
 
 
 # ------------------------------------------------------------------ llamadas
@@ -414,7 +454,8 @@ def llamar(p: Llamada):
             almacen.citas_de_paciente(id_paciente, desde=date.today())), None)
         nombre = parametros.establecimiento()
         fecha = cita["fecha_cita"] if cita else ""
-        texto = mensajes.llamada(fecha, cita["servicio"], nombre) if cita else mensajes.llamada_general(nombre)
+        texto = (mensajes.llamada(fecha, cita["servicio"], nombre, cita["hora"] or "") if cita
+                 else mensajes.llamada_general(nombre))
         base = (cita["id_cita"] if cita else "", id_paciente, "llamada", "llamada", fecha)
         try:
             referencia = tw.llamar(telefono, texto)

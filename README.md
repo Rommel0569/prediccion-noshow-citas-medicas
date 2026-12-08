@@ -93,7 +93,7 @@ python -m pruebas.probar_casos          # 11: reglas sobre 100 casos de Arequipa
 python -m pruebas.probar_contacto       # 31: vinculación, envíos, respuestas y cupos
 python -m pruebas.probar_conversacion   # 26: bot
 python -m pruebas.probar_autonomia      # 28: planificador y orden del flujo de contacto
-python -m pruebas.probar_web            # 49: pantallas (API), llamadas, modo manual y acceso
+python -m pruebas.probar_web            # 54: pantallas (API), mensajes, hora, llamadas, modo manual y acceso
 ```
 
 ## 6. Aplicarlo en otro establecimiento

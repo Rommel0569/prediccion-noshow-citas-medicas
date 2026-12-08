@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useApi } from '../api'
 import { Boton, Contenido, Encabezado, Marca, Nota, Riesgo, Selector, Tabla } from '../ui'
 import { BotonLlamar } from '../Llamada'
+import { BotonMensaje } from '../Mensaje'
 import { useCambiarCita } from './acciones'
 import { ESTADOS_CITA, fecha, fechaISO, num } from '../formato'
 
@@ -44,7 +45,7 @@ export default function Citas() {
                 { titulo: 'Paciente', ver: (c: any) => <b>{c.id_paciente}</b> },
                 { titulo: 'Fecha', ver: (c: any) => fecha(c.fecha_cita) },
                 { titulo: 'Especialidad', ver: (c: any) => c.servicio || '—' },
-                { titulo: 'Turno', ver: (c: any) => c.turno || '—' },
+                { titulo: 'Hora', ver: (c: any) => c.hora || c.turno || '—' },
                 { titulo: 'Estado', ver: (c: any) => <Marca tono={['confirmada', 'atendida'].includes(c.estado) ? 'bajo' : c.estado === 'no_asistio' ? 'alto' : c.estado === 'reprogramacion_solicitada' ? 'medio' : 'neutro'}>{ESTADOS_CITA[c.estado] ?? c.estado}</Marca> },
                 ...(vista === 'proximas' ? [{ titulo: 'Riesgo de faltar', ver: (c: any) => <Riesgo nivel={c.nivel} valor={c.probabilidad} /> }] : []),
                 { titulo: 'Acciones', acciones: true, ver: (c: any) => {
@@ -60,6 +61,7 @@ export default function Citas() {
                   return vigente && (
                     <>
                       {c.con_telefono && <BotonLlamar destino={{ id_paciente: c.id_paciente, id_cita: c.id_cita }} />}
+                      <BotonMensaje id_paciente={c.id_paciente} id_cita={c.id_cita} />
                       {c.estado !== 'confirmada' && <Boton chico disabled={ocupado} onClick={() => cambiar(c, 'confirmada')}>Confirmar</Boton>}
                       <Boton chico onClick={() => navegar(`/nueva-cita?paciente=${encodeURIComponent(c.id_paciente)}&reemplaza=${encodeURIComponent(c.id_cita)}`)}>Reprogramar</Boton>
                       <Boton chico disabled={ocupado} onClick={() => cambiar(c, 'cancelada')}>Cancelar</Boton>

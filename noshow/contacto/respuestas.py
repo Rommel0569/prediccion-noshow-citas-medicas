@@ -116,7 +116,8 @@ def _callback(telegram, q, cuenta):
             almacen.actualizar_reasignacion(ident, "aceptada")
             almacen.actualizar_espera(r["id_espera"], "asignado")
             original = almacen.obtener_cita(r["id_cita"]) or {}
-            almacen.agendar_cita(propietario, r["fecha_cita"], r["servicio"], original.get("turno", ""))
+            almacen.agendar_cita(propietario, r["fecha_cita"], r["servicio"], original.get("turno", ""),
+                                 hora=original.get("hora") or "")
             telegram.responder_callback(q["id"], "Cupo asignado. El establecimiento le confirmará los detalles.")
         else:
             almacen.actualizar_reasignacion(ident, "rechazada")

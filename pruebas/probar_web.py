@@ -184,6 +184,25 @@ local, _ = cargar(cfg_local)
 verificar("el historial exportado sirve para recalibrar",
           r.status_code == 200 and len(local) == s["historial"] and local["falto"].sum() >= 1 and "H1" in set(local["id_paciente"]))
 
+# --- hora de la cita y mensaje enviado desde la web
+r = post("/citas", id_paciente="H1", fecha_cita=dia(6), servicio="Dermatología", hora="15:30")
+con_hora = almacen.obtener_cita(r.json()["id_cita"])
+verificar("la cita guarda la hora exacta y deduce el turno", con_hora["hora"] == "15:30" and con_hora["turno"] == "Tarde")
+verificar("una hora no válida se rechaza",
+          post("/citas", id_paciente="H1", fecha_cita=dia(7), servicio="x", hora="25:00").status_code == 422)
+ficha = web.get("/api/pacientes/H1").json()
+verificar("la hora aparece en el mensaje y en la llamada",
+          any("a las 15:30" in c["mensaje"] and "a las 15:30" in c["guion"] for c in ficha["citas"]))
+almacen.registrar_destinatario("H1", "telegram", 4545)
+antes = len(estado.enviados)
+r = post(f"/citas/{con_hora['id_cita']}/mensaje", canal="telegram")
+verificar("enviar mensaje desde la web usa Telegram con los botones",
+          r.status_code == 200 and len(estado.enviados) == antes + 1 and "a las 15:30" in estado.enviados[-1]["text"]
+          and "reply_markup" in estado.enviados[-1])
+antes = len(estado.sms)
+r = post(f"/citas/{con_hora['id_cita']}/mensaje", canal="sms")
+verificar("también se puede enviar por SMS", r.status_code == 200 and len(estado.sms) == antes + 1)
+
 # --- acceso con contraseña
 os.environ["APP_PASSWORD"] = "clave-de-prueba"
 anonimo = TestClient(app)

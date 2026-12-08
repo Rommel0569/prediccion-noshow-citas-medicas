@@ -99,7 +99,8 @@ def plan_escalamiento(canales, ahora, horas=HORAS_ESCALAMIENTO, manual=False):
             continue
         if not esperado_lo_suficiente(r, ahora):
             continue
-        faltan = (pd.Timestamp(r["fecha_cita"]) + pd.Timedelta(hours=8) - pd.Timestamp(ahora)).total_seconds() / 3600
+        inicio = pd.Timestamp(f"{str(r['fecha_cita'])[:10]} {(cita or {}).get('hora') or '08:00'}")
+        faltan = (inicio - pd.Timestamp(ahora)).total_seconds() / 3600
         if 0 <= faltan <= horas:
             filas.append({"id_cita": r["id_cita"], "id_paciente": r["id_paciente"], "tipo": "llamada",
                           "destino": _destino("llamada", r["id_paciente"], dest, canales, True, manual), "estado": "Listo",
@@ -145,15 +146,15 @@ def _enlace_bot(canales, id_paciente):
     return f"https://t.me/{_USUARIO_BOT['u']}?start={almacen.crear_vinculo(id_paciente)}"
 
 
-def _texto_sms(tipo, f, servicio, establecimiento, enlace):
-    base = (mensajes.confirmacion if tipo == "confirmacion" else mensajes.recordatorio)(f, servicio, establecimiento)
+def _texto_sms(tipo, f, servicio, establecimiento, enlace, hora=""):
+    base = (mensajes.confirmacion if tipo == "confirmacion" else mensajes.recordatorio)(f, servicio, establecimiento, hora)
     return base + (f" Responda por Telegram: {enlace}" if enlace else " Si no puede asistir, comuníquese con admisión.")
 
 
-def guion(tipo, fecha_cita, servicio, establecimiento):
+def guion(tipo, fecha_cita, servicio, establecimiento, hora=""):
     """Texto que el personal puede leer o enviar cuando hace el contacto a mano."""
     fn = {"llamada": mensajes.llamada, "confirmacion": mensajes.confirmacion}.get(tipo, mensajes.recordatorio)
-    return fn(fecha_cita, servicio, establecimiento)
+    return fn(fecha_cita, servicio, establecimiento, hora)
 
 
 def ejecutar(plan_df, canales, establecimiento, limite=None):
@@ -163,25 +164,27 @@ def ejecutar(plan_df, canales, establecimiento, limite=None):
     listos = plan_df[plan_df["estado"] == "Listo"]
     if limite:
         listos = listos.head(int(limite))
+    citas = almacen.citas_por_id() if len(listos) else {}
     for r in listos.to_dict("records"):
         tipo, f, s = r["tipo"], r["fecha_cita"], r["servicio"]
+        hora = (citas.get(r["id_cita"]) or {}).get("hora") or ""
         base = (r["id_cita"], r["id_paciente"])
         try:
             if r["destino"] == "Personal (manual)":
                 almacen.registrar_contacto(*base, tipo, tipo, f, "pendiente_manual")
                 resumen["pendientes_manuales"] += 1
             elif r["destino"] == "Telegram":
-                texto = (mensajes.confirmacion if tipo == "confirmacion" else mensajes.recordatorio)(f, s, establecimiento)
+                texto = (mensajes.confirmacion if tipo == "confirmacion" else mensajes.recordatorio)(f, s, establecimiento, hora)
                 ref = canales["telegram"].enviar(dest[(r["id_paciente"], "telegram")], texto, mensajes.botones_cita(r["id_cita"]))
                 almacen.registrar_contacto(*base, "telegram", tipo, f, "enviado", referencia=ref)
                 resumen["enviados_telegram"] += 1
             elif r["destino"] == "SMS":
                 enlace = "" if (r["id_paciente"], "telegram") in dest else _enlace_bot(canales, r["id_paciente"])
-                ref = canales["twilio"].sms(dest[(r["id_paciente"], "telefono")], _texto_sms(tipo, f, s, establecimiento, enlace))
+                ref = canales["twilio"].sms(dest[(r["id_paciente"], "telefono")], _texto_sms(tipo, f, s, establecimiento, enlace, hora))
                 almacen.registrar_contacto(*base, "sms", tipo, f, "enviado", referencia=ref)
                 resumen["enviados_sms"] += 1
             elif r["destino"] == "Llamada automática":
-                ref = canales["twilio"].llamar(dest[(r["id_paciente"], "telefono")], mensajes.llamada(f, s, establecimiento))
+                ref = canales["twilio"].llamar(dest[(r["id_paciente"], "telefono")], mensajes.llamada(f, s, establecimiento, hora))
                 almacen.registrar_contacto(*base, "llamada", tipo, f, "enviado", referencia=ref)
                 resumen["llamadas_automaticas"] += 1
         except ErrorCanal as e:

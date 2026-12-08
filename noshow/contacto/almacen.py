@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS pacientes(
   diabetes INTEGER DEFAULT 0, telefono TEXT, consentimiento INTEGER DEFAULT 0, creado TEXT);
 CREATE TABLE IF NOT EXISTS citas(
   id_cita TEXT PRIMARY KEY, id_paciente TEXT NOT NULL, fecha_registro TEXT, fecha_cita TEXT NOT NULL, servicio TEXT,
-  turno TEXT, estado TEXT NOT NULL DEFAULT 'agendada', creado TEXT);
+  turno TEXT, estado TEXT NOT NULL DEFAULT 'agendada', creado TEXT, hora TEXT);
 CREATE TABLE IF NOT EXISTS conversaciones(
   id_paciente TEXT PRIMARY KEY, estado TEXT, datos TEXT, actualizado TEXT);
 CREATE TABLE IF NOT EXISTS vinculos(
@@ -112,6 +112,9 @@ def _sqlite():
         if "verificado" not in columnas:    # migración de bases creadas antes de la verificación de teléfono
             con.execute("ALTER TABLE destinatarios ADD COLUMN verificado INTEGER NOT NULL DEFAULT 1")
             con.commit()
+        if "hora" not in {f["name"] for f in con.execute("PRAGMA table_info(citas)").fetchall()}:
+            con.execute("ALTER TABLE citas ADD COLUMN hora TEXT")
+            con.commit()
         _ESQUEMA_LISTO.add(str(ruta))
     return con
 
@@ -126,6 +129,7 @@ def _conectar_postgres():
         for sentencia in ESQUEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY").split(";"):
             if sentencia.strip():
                 con.execute(sentencia)
+        con.execute("ALTER TABLE citas ADD COLUMN IF NOT EXISTS hora TEXT")      # bases creadas antes de la hora
         # Algunos servicios (p. ej. Supabase) publican las tablas en una API propia: con seguridad por fila y sin
         # políticas nadie las lee por ahí; la aplicación, dueña de las tablas, no se ve afectada
         for tabla in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", ESQUEMA):
@@ -445,12 +449,12 @@ def guardar(clave, valor):
 ESTADOS_VIGENTES = ("agendada", "confirmada", "reprogramacion_solicitada")
 
 
-def agendar_cita(id_paciente, fecha_cita, servicio="", turno="", fecha_registro=None, id_cita=None):
+def agendar_cita(id_paciente, fecha_cita, servicio="", turno="", fecha_registro=None, id_cita=None, hora=""):
     id_cita = id_cita or f"C{datetime.now():%y%m%d%H%M%S}{secrets.token_hex(3).upper()}"
-    _ejecutar("INSERT INTO citas(id_cita,id_paciente,fecha_registro,fecha_cita,servicio,turno,estado,creado) "
-              "VALUES(?,?,?,?,?,?, 'agendada', ?)",
+    _ejecutar("INSERT INTO citas(id_cita,id_paciente,fecha_registro,fecha_cita,servicio,turno,estado,creado,hora) "
+              "VALUES(?,?,?,?,?,?, 'agendada', ?, ?)",
               (id_cita, str(id_paciente), str(fecha_registro or datetime.now().date()), str(fecha_cita)[:10],
-               servicio or "", turno or "", ahora()))
+               servicio or "", turno or "", ahora(), hora or ""))
     return id_cita
 
 

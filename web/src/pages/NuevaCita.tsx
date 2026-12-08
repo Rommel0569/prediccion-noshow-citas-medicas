@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, invalidar, useApi, useRetardo } from '../api'
-import { Aviso, Boton, Campo, ElegirPaciente, Encabezado, Esqueleto, Nota, Riesgo, Selector, useAccion, useAvisar } from '../ui'
+import { Aviso, Boton, Campo, ElegirPaciente, Encabezado, Esqueleto, Nota, Riesgo, useAccion, useAvisar } from '../ui'
 import { fecha, fechaISO } from '../formato'
 
 export default function NuevaCita() {
@@ -12,7 +12,7 @@ export default function NuevaCita() {
   const [paciente, setPaciente] = useState(parametros.get('paciente') ?? '')
   const [dia, setDia] = useState(fechaISO(7))
   const [servicio, setServicio] = useState('')
-  const [turno, setTurno] = useState<'Mañana' | 'Tarde'>('Mañana')
+  const [hora, setHora] = useState('09:00')
   const [riesgo, setRiesgo] = useState<any>(null)
   const [error, setError] = useState('')
   const [ocupado, ejecutar] = useAccion()
@@ -23,7 +23,7 @@ export default function NuevaCita() {
   const servicios: string[] = catalogos.datos?.servicios ?? []
   const ficha = useApi(reemplaza && registrado ? `/pacientes/${encodeURIComponent(paciente.trim())}` : null)
   const anterior = ficha.datos?.citas.find((c: any) => c.id_cita === reemplaza)
-  useEffect(() => { if (anterior) { setServicio(anterior.servicio); setTurno(anterior.turno) } }, [anterior?.id_cita])
+  useEffect(() => { if (anterior) { setServicio(anterior.servicio); if (anterior.hora) setHora(anterior.hora) } }, [anterior?.id_cita])
 
   const consulta = useRetardo(registrado && dia ? JSON.stringify({ id_paciente: paciente.trim(), fecha_cita: dia }) : '', 200)
   useEffect(() => {
@@ -38,7 +38,7 @@ export default function NuevaCita() {
   const agendar = (e: FormEvent) => {
     e.preventDefault()
     ejecutar(async () => {
-      await api('/citas', { cuerpo: { id_paciente: paciente.trim(), fecha_cita: dia, servicio: servicio || servicios[0], turno, reemplaza } })
+      await api('/citas', { cuerpo: { id_paciente: paciente.trim(), fecha_cita: dia, servicio: servicio || servicios[0], hora, reemplaza } })
       avisar(reemplaza ? 'Cita reprogramada.' : `Cita agendada para el ${fecha(dia)}.`)
       invalidar()
       navegar('/citas')
@@ -61,10 +61,8 @@ export default function NuevaCita() {
               {servicios.map((s) => <option key={s}>{s}</option>)}
             </select>
           </Campo>
-          <div className="campo"><span>Turno</span>
-            <div><Selector nombre="Turno" valor={turno} cambiar={setTurno} opciones={[{ valor: 'Mañana', texto: 'Mañana' }, { valor: 'Tarde', texto: 'Tarde' }]} /></div>
-          </div>
-          <div><Boton type="submit" tipo="principal" ocupado={ocupado} disabled={!registrado || !dia}>{reemplaza ? 'Guardar nueva fecha' : 'Agendar cita'}</Boton></div>
+          <Campo rotulo="Hora de la cita"><input type="time" required value={hora} onChange={(e) => setHora(e.target.value)} /></Campo>
+          <div><Boton type="submit" tipo="principal" ocupado={ocupado} disabled={!registrado || !dia || !hora}>{reemplaza ? 'Guardar nueva fecha' : 'Agendar cita'}</Boton></div>
         </form>
 
         <div className="caja pila" aria-live="polite">

@@ -5,32 +5,36 @@ DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "doming
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
 
-def _detalle(fecha, servicio):
+def _a_las(hora):
+    return f" a las {hora}" if hora else ""
+
+
+def _detalle(fecha, servicio, hora=""):
     f = fecha.strftime("%d/%m/%Y") if hasattr(fecha, "strftime") else str(fecha)[:10]
-    return f"el {f}" + (f" en {servicio}" if servicio else "")
+    return f"el {f}" + _a_las(hora) + (f" en {servicio}" if servicio else "")
 
 
-def recordatorio(fecha, servicio, establecimiento):
-    return (f"{establecimiento}: le recordamos su cita médica {_detalle(fecha, servicio)}. "
+def recordatorio(fecha, servicio, establecimiento, hora=""):
+    return (f"{establecimiento}: le recordamos su cita médica {_detalle(fecha, servicio, hora)}. "
             "Si no podrá asistir, avísenos para ofrecer su cupo a otro paciente.")
 
 
-def confirmacion(fecha, servicio, establecimiento):
-    return (f"{establecimiento}: tiene una cita médica {_detalle(fecha, servicio)}. "
+def confirmacion(fecha, servicio, establecimiento, hora=""):
+    return (f"{establecimiento}: tiene una cita médica {_detalle(fecha, servicio, hora)}. "
             "Por favor confirme su asistencia. Si no puede asistir, cancele o reprograme para liberar el cupo.")
 
 
-def _hablado(fecha, servicio):
+def _hablado(fecha, servicio, hora=""):
     """La fecha como se dice en voz alta: "el jueves 5 de noviembre en Cardiología"."""
     try:
         f = date.fromisoformat(str(fecha)[:10])
     except ValueError:
-        return _detalle(fecha, servicio)
-    return f"el {DIAS[f.weekday()]} {f.day} de {MESES[f.month - 1]}" + (f" en {servicio}" if servicio else "")
+        return _detalle(fecha, servicio, hora)
+    return f"el {DIAS[f.weekday()]} {f.day} de {MESES[f.month - 1]}" + _a_las(hora) + (f" en {servicio}" if servicio else "")
 
 
-def llamada(fecha, servicio, establecimiento):
-    return (f"Hola, le llamamos de {establecimiento}. Le recordamos su cita médica {_hablado(fecha, servicio)}. "
+def llamada(fecha, servicio, establecimiento, hora=""):
+    return (f"Hola, le llamamos de {establecimiento}. Le recordamos su cita médica {_hablado(fecha, servicio, hora)}. "
             "Por favor comuníquese con el establecimiento si no podrá asistir. Gracias.")
 
 

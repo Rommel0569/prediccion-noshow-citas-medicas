@@ -54,6 +54,8 @@ def _descripcion(c):
     turno = f" ({c['turno'].lower()})" if c.get("turno") else ""
     serv = f" · {c['servicio']}" if c.get("servicio") else ""
     estado = {"confirmada": " — confirmada", "reprogramacion_solicitada": " — reprogramación solicitada"}.get(c["estado"], "")
+    if c.get("hora"):
+        turno = f" a las {c['hora']}"
     return f"{fecha_larga(c['fecha_cita'])}{serv}{turno}{estado}"
 
 
